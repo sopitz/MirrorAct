@@ -216,6 +216,9 @@ struct RemoteHTTPParser {
     /// No bytes are waiting: the connection is between requests
     var isIdle: Bool { buffer.isEmpty && pending == nil }
 
+    /// Bytes received and not yet taken as a request
+    var bufferedByteCount: Int { buffer.count }
+
     mutating func append(_ data: Data) {
         buffer.append(contentsOf: data)
     }

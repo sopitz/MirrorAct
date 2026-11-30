@@ -433,12 +433,14 @@ final class RemoteHTTPTests: RemoteServerTestCase {
     }
 
     @MainActor
-    func testARequestThatDoesNotArriveIs408() async throws {
+    func testALaterRequestThatDoesNotArriveIs408() async throws {
         var limits = RemoteHTTPServer.Limits()
         limits.requestTimeout = 0.3
         let (_, _, port) = try await startServer(limits: limits)
         let connection = RawHTTPConnection(port: port)
         try await connection.open()
+        try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 200)
         try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\n")
         let reply = try await connection.readResponse(timeout: 3)
         XCTAssertEqual(reply.status, 408)
@@ -447,7 +449,29 @@ final class RemoteHTTPTests: RemoteServerTestCase {
     }
 
     @MainActor
-    func testConnectionsOverTheLimitGet503() async throws {
+    func testTheFirstRequestMustArriveSoonAfterConnecting() async throws {
+        var limits = RemoteHTTPServer.Limits()
+        limits.firstRequestTimeout = 0.5
+        let (_, _, port) = try await startServer(limits: limits)
+        // a connection that sends nothing is closed without an answer
+        let silent = RawHTTPConnection(port: port)
+        try await silent.open()
+        try await silent.waitUntilClosed(timeout: 3)
+        XCTAssertEqual(silent.unreadByteCount, 0)
+        // one that trickles in its first request gets no more time for it
+        let slow = RawHTTPConnection(port: port)
+        try await slow.open()
+        for line in ["GET /v1 HTTP/1.1\r\n", "Host: x\r\n", "X-A: 1\r\n", "X-B: 2\r\n", "X-C: 3\r\n"] {
+            try? await slow.send(line)
+            try await Task.sleep(nanoseconds: 150_000_000)
+        }
+        let reply = try await slow.readResponse(timeout: 3)
+        XCTAssertEqual(reply.status, 408)
+        try await slow.waitUntilClosed()
+    }
+
+    @MainActor
+    func testConnectionsOverTheLimitAreDroppedAtOnce() async throws {
         var limits = RemoteHTTPServer.Limits()
         limits.maxConnections = 2
         let (_, _, port) = try await startServer(limits: limits)
@@ -459,13 +483,17 @@ final class RemoteHTTPTests: RemoteServerTestCase {
             try await assertEqual(try await connection.readResponse().status, 200)
             open.append(connection)
         }
-        let third = RawHTTPConnection(port: port)
-        try await third.open()
-        let reply = try await third.readResponse()
-        XCTAssertEqual(reply.status, 503)
-        XCTAssertEqual(reply.headers["retry-after"], "1")
-        try await third.waitUntilClosed()
-        third.close()
+        // without an answer, which would keep the connection until it is out
+        for _ in 0..<20 {
+            let extra = RawHTTPConnection(port: port)
+            try await extra.open()
+            try await extra.waitUntilClosed(timeout: 3)
+            XCTAssertEqual(extra.unreadByteCount, 0)
+            extra.close()
+        }
+        // those within the limit go on
+        try await open[1].send("GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        try await assertEqual(try await open[1].readResponse().status, 200)
 
         // once one closes, there is room again
         open[0].close()
@@ -480,5 +508,98 @@ final class RemoteHTTPTests: RemoteServerTestCase {
             if status != 200 { try await Task.sleep(nanoseconds: 50_000_000) }
         }
         XCTAssertEqual(status, 200)
+    }
+
+    func testOnlyOtherComputersAreLimitedPerAddress() {
+        var limits = RemoteHTTPServer.Limits()
+        limits.maxConnections = 32
+        limits.maxConnectionsPerAddress = 8
+        let lan = "192.168.1.20"
+        XCTAssertTrue(RemoteHTTPServer.admits(lan, open: Array(repeating: lan, count: 7), limits: limits))
+        XCTAssertFalse(RemoteHTTPServer.admits(lan, open: Array(repeating: lan, count: 8), limits: limits))
+        XCTAssertTrue(RemoteHTTPServer.admits("192.168.1.21", open: Array(repeating: lan, count: 8), limits: limits))
+        // programs on this Mac, and a tunnel, all come from the loopback addresses
+        for local in ["127.0.0.1", "::1"] {
+            XCTAssertTrue(RemoteHTTPServer.admits(local, open: Array(repeating: local, count: 20), limits: limits))
+            XCTAssertFalse(RemoteHTTPServer.admits(local, open: Array(repeating: local, count: 32), limits: limits))
+        }
+        XCTAssertFalse(RemoteHTTPServer.admits("10.0.0.1", open: Array(repeating: "127.0.0.1", count: 32), limits: limits))
+        XCTAssertTrue(RemoteHTTPServer.isLoopback("127.0.0.1"))
+        XCTAssertTrue(RemoteHTTPServer.isLoopback("127.3.2.1"))
+        XCTAssertTrue(RemoteHTTPServer.isLoopback("::1"))
+        XCTAssertFalse(RemoteHTTPServer.isLoopback("192.168.1.20"))
+        XCTAssertFalse(RemoteHTTPServer.isLoopback("fe80::1"))
+    }
+
+    @MainActor
+    func testTheLimitOfOpenFilesIsRaised() async throws {
+        _ = try await startServer()
+        var original = rlimit()
+        XCTAssertEqual(getrlimit(RLIMIT_NOFILE, &original), 0)
+        let enough = min(rlim_t(1024), original.rlim_max)
+        XCTAssertGreaterThanOrEqual(original.rlim_cur, enough)
+        XCTAssertNotNil(RemoteHTTPServer.raisedFileLimit)
+        // the test host may start with more than an app opened from the Finder: lowered for a moment
+        defer { _ = setrlimit(RLIMIT_NOFILE, &original) }
+        var low = original
+        low.rlim_cur = min(original.rlim_cur, 512)
+        XCTAssertEqual(setrlimit(RLIMIT_NOFILE, &low), 0)
+        XCTAssertEqual(RemoteHTTPServer.raiseFileLimit(), enough)
+        var raised = rlimit()
+        XCTAssertEqual(getrlimit(RLIMIT_NOFILE, &raised), 0)
+        XCTAssertEqual(raised.rlim_cur, enough)
+        // a higher limit stays as it is
+        XCTAssertEqual(RemoteHTTPServer.raiseFileLimit(to: 600), enough)
+    }
+
+    // MARK: A call that runs
+
+    @MainActor
+    func testClosingTheConnectionCancelsTheCallThatRuns() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let gate = Gate()
+        toolbox.answer { _, _ in
+            try await gate.wait()
+            return .text("never")
+        }
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1/devices HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        let deadline = Date().addingTimeInterval(5)
+        while gate.counts.waiting == 0, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(gate.counts.waiting, 1)
+        // the client gives up, as an HTTP client does after its timeout
+        connection.close()
+        while gate.counts.cancelled == 0, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(gate.counts.cancelled, 1)
+    }
+
+    @MainActor
+    func testARequestSentWhileAnotherRunsWaitsItsTurn() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let gate = Gate()
+        toolbox.answer { name, _ in
+            if name == "list_devices" { try await gate.wait() }
+            return .text("\(name) done")
+        }
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1/devices HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        let deadline = Date().addingTimeInterval(5)
+        while gate.counts.waiting == 0, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        try await connection.send("GET /v1/devices/a/text HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(toolbox.calls.map(\.name), ["list_devices"])
+        gate.open()
+        try await assertEqual(try await connection.readResponse().json, ["text": "list_devices done"])
+        try await assertEqual(try await connection.readResponse().json, ["text": "read_text done"])
+        XCTAssertEqual(toolbox.calls.map(\.name), ["list_devices", "read_text"])
+        XCTAssertFalse(connection.closedByServer)
     }
 }
