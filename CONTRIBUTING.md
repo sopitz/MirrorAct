@@ -60,8 +60,9 @@ for controlling an iPhone or iPad (`scripts/build-agent.sh`, see the
 | `MirrorAct/Text` | text on the screen: `TextRecognizer` (Vision; `LeadingMark` leaves out an icon read as a character in front of a line, `LineTone` measures how bright and how colored the letters of a line are), `FramePixels` (thumbnails and colors straight from the frame), `ScreenTranslator` (a `FrameProcessor` in the `FrameSink`: reads, translates and draws beside the frames), `TranslationCompositor` with `BlockPlacement`, `BlockTextMask` and `ChromaPlane` (draws the translations into a copy of the frame, in its own pixel format and in the size of the original text), `TranslationEngine` (the interface every engine implements), `TranslationEngines` (picks the engine the settings name), `AppleTranslationEngine` (Apple's Translation framework; sorts the texts by language with `LanguageMatching` and sends the short labels of a screen together, `AppleTranslationJoining`; its sessions live in a hidden host window, `AppleTranslationHost`), `LLMTranslationEngine` (language model services with the user's key from `KeychainStore`) |
 | `MirrorAct/Text/Core` | the part that uses Foundation alone (and CoreGraphics where it is available), so that other MirrorAct apps can use it: `TextLayout` (lines into paragraphs; leaves out the status bar and, for Translate, the icons of rows read as letters and the on-screen keyboard, keeps the title of a row apart from its summary by the brightness of their letters and the title of a bar apart from a row under it by their ground, marks lines that are cut off), `TextTracking` (the values the recognition, the tracker and the drawing exchange), `LumaImage` (thumbnails), `OverlayTracker` with `MotionEstimator`, `ReadingPlan` and `BlockPatch` (keeps translations on their text while the content moves, and decides what is read and what is sent for translation when), `YCbCrColor`, `LLMProvider`/`LLMWire`/`TranslationPrompt` (what is sent to a service and how its replies are read, without the network), `LanguageMatching` (the language of each text and of the screen, and when macOS may be asked for a language). Its rules are written in its comments, and a change to a rule is described there. Its tests are in `MirrorActTests/TextCore` (with a simulator of scrolling phone screens and a bench, `Tracking*.swift`) |
 | `MirrorAct/Editor` | editor, `DuoRenderer`, `VideoFramer` (AVVideoComposition + export) |
+| `MirrorAct/Remote` | the remote API (experimental): `RemoteServer` (the app's side, on the main actor) runs `RemoteHTTPServer` (`NWListener`, HTTP/1.1 with keep-alive and limits; `RemoteHTTP` parses and writes the messages) and `RemoteAPI` (who may ask: `RemoteAccess` checks the token in constant time and refuses web pages by their Origin, `RemoteLoginThrottle` blocks a client after ten wrong tokens; then `RemoteREST` for `/v1` and `RemoteMCP` for `/mcp`, Streamable HTTP without sessions). `RemoteToolCatalog` names the tools, their JSON schemas and routes for both; `RemoteTool` is all that the server and the toolbox share. `DeviceToolbox` carries the tools out on the mirrored devices through `RemoteDeviceHost` (`AppDeviceHost` is the app), with `RemoteArguments`, `RemoteScreenSpace` (positions), `RemoteScreen` (waiting for a settled picture, encoding) and `RemoteUITree` (WebDriverAgent's source, uiautomator's dump). `RemoteAPIController` runs the server as the settings say, keeps the token (`RemoteToken`, `RemoteTokenStore` in the keychain) and tells the mirror windows which device a program acts on |
 | `MirrorAct/Intents` | App Intents for Shortcuts |
-| `MirrorAct/Launcher` | start window, settings |
+| `MirrorAct/Launcher` | start window, settings (the Remote tab is `RemoteSettingsView`) |
 | `MirrorAct/Localization` | String Catalogs (English source, German and Simplified Chinese translations), Info.plist and Siri phrases |
 | `Shared` | `DeviceProfiles.json` – the device shapes (notch, Dynamic Island, camera hole, corners, bezel, buttons, points, ppi; for a foldable also the inner screen, under `unfolded`) for all MirrorAct apps; bundled into the app as a resource; Swift tools compiled outside the app (e.g. with swiftc) can point `MIRRORACT_DEVICE_PROFILES` at it; other MirrorAct apps read the same file. `scripts/build.sh` checks it as strict JSON (no trailing commas), and the app stops at launch on unknown keys or inconsistent entries. A name in it that needs a translation gets a manual entry in `MirrorAct/Localization/Localizable.xcstrings`, because the compiler cannot extract it |
 | `Agent` | MirrorAct's additional commands for WebDriverAgent (fast touches), compiled in by `scripts/build-agent.sh` |
@@ -80,7 +81,8 @@ translator from starting while the setting is off, whoever asks, and turning the
 its items there, and the places where it shows ask `AppSettings.featureGate` for them.
 `ExperimentalFeaturesTests`, `MirrorSessionTests` and `ShowcaseTests` show the gates, each failing
 without its gate; tests that turn "Translate" on through a session turn the setting on first
-(`setExperimentalFeatures` in `MirrorActTests/TestSupport.swift`).
+(`setExperimentalFeatures` in `MirrorActTests/TestSupport.swift`). The remote API is the other
+experimental function (see below).
 
 "Text" reads the current frame as the device sent it (`FrameSink.latestSource`, so the device's
 own text also while "Translate" is on) with `TextRecognizer` and copies `TextLayout.plainText`,
@@ -220,6 +222,32 @@ real phone, as the app made them, in `MirrorActTests/TextCore/Frames`: page chan
 last row above the navigation bar's handle in `DisplayLastRow`, and a value that ticks),
 `TextLayoutKeyboardTests` (the keyboard) and `TextLayoutTests` (the ground of a bar).
 
+### The remote API
+
+The remote API (`MirrorAct/Remote`, Settings → Remote) is experimental too: `FeatureGate` has it as
+`Feature.remoteAPI` and the tab `.remote`, and with "Experimental features" off the server does not
+run, whatever `AppSettings.remoteAPIEnabled` says. `RemoteAPIController.shared` follows the settings
+once the app is up (`AppDelegate` calls `activate()` after `AppModel.start()`, and `deactivate()`
+when the app quits): it starts the server, restarts it on another port or network access, hands it
+a new token without closing the port, and stops it. The token is read from the keychain only once
+the API is turned on, made the first time (`RemoteToken.generate`, 32 random bytes), and never
+replaced behind the user's back when the keychain does not hand it out. Debug builds take a token
+given at launch, `-remoteAPIToken <token>`, and keep it in memory, so that a build for trying
+things out can run the API without the keychain; with `-experimentalFeatures YES
+-remoteAPIEnabled YES -remoteAPIPort <port>` it needs no change of the settings either. Release
+builds ignore the argument.
+
+The server knows nothing about devices and the toolbox nothing about HTTP: the server parses and
+checks a request off the main thread, then calls `RemoteToolbox.call`, which `DeviceToolbox`
+carries out on the main actor without blocking it, one device's tools in turn (`RemoteDeviceLane`).
+Every call ends in a `RemoteActivity`: the controller writes it to the log, never with the token,
+and the session of the device it acted on shows the badge "Remote control" for ten seconds
+(`MirrorSession.noteRemoteControl`, `MirrorHUD`). A device the API opens gets its window without
+the app being activated (`present(activating: false)`), and a control the API starts that fails is
+shown as a notice instead of an alert (`MirrorSession.controlStartedRemotely`), since a modal alert
+would hold every call until someone answers it. No call of the API may wait for an answer in a
+dialog on the Mac.
+
 ## Test without a device
 
 Without a device you can check the rendering:
@@ -251,9 +279,9 @@ folder), writes the whole output to `test.log` there and prints the failures, or
 tests run. It hands every `TRACKING_*` variable on to the tests (see the tracking bench below).
 
 Running as the host, the app starts without its start window, the AirPlay receiver, USB and adb,
-keeps its settings apart from yours (domain `io.github.sopitz.MirrorAct.tests`, emptied when a run
-starts and when it ends; API keys under a keychain name of their own) and logs only to the system
-log. Two test runs at the same time share that domain and disturb each other: run one at a time.
+does not run the remote API, keeps its settings apart from yours (domain
+`io.github.sopitz.MirrorAct.tests`, emptied when a run starts and when it ends; API keys and the
+token of the remote API under keychain names of their own) and logs only to the system log. Two test runs at the same time share that domain and disturb each other: run one at a time.
 
 Some tests open real windows. `PresentationTests` presents a mirror window, activates the app and
 goes full screen; `StylePanelAppearanceTests` presents a mirror window and activates the app;
@@ -305,6 +333,17 @@ play only a part of their settings in a debug build, chosen so that each still f
 rule it guards (`TestBuild`; in `OverlayTrackerCountdownTests` the paragraph of two sizes, which
 guards `isSplitByAMovement` for each line of a paragraph, plays in a release build only); a release
 build, or `TRACKING_ALL=1 scripts/test.sh`, plays all of them.
+
+The tests of the remote API need no device and open no window: `RemoteHTTPParserTests` and
+`RemoteAccessTests` (without a network), `RemoteHTTPTests`, `RemoteRESTTests` and `RemoteMCPTests`
+(a real server on 127.0.0.1 and ::1, port 0, with a stand-in toolbox, `RemoteTestSupport.swift`),
+`RemoteToolboxTests`, `RemoteUITreeTests` and `RemoteScreenSpaceTests` (the toolbox with a stand-in
+host and control on sessions with synthetic frames, real Vision), `RemoteSettingsTests` (settings,
+gate, token), `RemoteAPIControllerTests` (the controller with a token store in memory following the
+settings, and end to end through the real toolbox without a device) and
+`RemoteControlIndicatorTests` (the badge, the menu items, a failed start as a notice). No test binds
+every network interface, which could bring up the question of the macOS firewall, and none touches
+the user's token: the keychain test uses the tests' service name and an account of its own.
 
 ### The tracking bench
 
@@ -395,7 +434,9 @@ The pictures in `docs/` are drawn by the app itself from its real views, in a de
 (`scripts/build.sh --debug` installs it to `~/Applications/MirrorAct.app`):
 
 - `~/Applications/MirrorAct.app/Contents/MacOS/MirrorAct --showcase <folder>` writes `mirror.png`,
-  `start-window.png`, `editor.png` and `framed.png` with a test image on the device and quits;
+  `start-window.png`, `editor.png` and `framed.png` with a test image on the device, and
+  `remote-settings.png` (Settings → Remote with the API on and a made-up token, never a real one),
+  and quits;
 - while mirroring, the distributed notification `io.github.sopitz.MirrorAct.android-test` with
   `cmd=showcase device=<serial> path=<folder>` (posted as shown above) writes the same pictures
   from exactly that window, with the live mirrored frame on the device. (The notification
@@ -411,8 +452,10 @@ then shows the translations, and the tool rail shows "Translate" as on; the `mir
 then becomes `docs/translate.jpg`. The pictures are drawn at 2 pixels per point, whatever displays
 are attached (`MirrorAct/App/Showcase.swift`); convert them to JPEG, 1600 px wide, at the quality of
 the pictures in `docs/`, for example with
-`sips -s format jpeg -s formatOptions 85 -Z 1600 mirror.png --out docs/mirror.jpg`. No mocked-up or
-retouched images.
+`sips -s format jpeg -s formatOptions 85 -Z 1600 mirror.png --out docs/mirror.jpg`.
+`remote-settings.png` is taller than wide and already 1600 px wide: convert it without `-Z`
+(`sips -s format jpeg -s formatOptions 85 remote-settings.png --out docs/remote-settings.jpg`). No
+mocked-up or retouched images.
 
 Format like the existing ones: JPEG, 1600 px wide; PNG only where transparency is needed. No
 private content (messages, contacts, notifications) on the device screen.

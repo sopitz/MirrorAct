@@ -52,6 +52,12 @@ struct SettingsView: View {
                     .tabItem { Label("Text", systemImage: "text.viewfinder") }
                     .tag("text")
             }
+            if tabs.contains(.remote) {
+                RemoteSettingsView()
+                    .settingsPage(maxHeight: maxHeight)
+                    .tabItem { Label("Remote", systemImage: "network") }
+                    .tag("remote")
+            }
         }
         .frame(width: Self.width)
         // a tab that goes away while it is shown leaves General selected, also once it is back
@@ -193,7 +199,7 @@ struct GeneralSettingsView: View {
             }
             Section {
                 Toggle("Experimental features", isOn: $settings.experimentalFeatures)
-                Text("Turns on functions that are still being tried out and can go wrong. At present these are “Text” and “Translate” in the tool rail, which copy and translate the text on the mirrored screen; their settings are under “Text”.")
+                Text("Turns on functions that are still being tried out and can go wrong. At present these are “Text” and “Translate” in the tool rail, which copy and translate the text on the mirrored screen, and the remote API, through which programs and AI agents control the mirrored devices; their settings are under “Text” and “Remote”.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

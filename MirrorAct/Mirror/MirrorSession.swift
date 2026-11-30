@@ -92,6 +92,10 @@ final class MirrorSession: ObservableObject, Identifiable {
     /// control state; nil = device can't be controlled
     @Published private(set) var controlState: ControlState?
     var isControlReady: Bool { controlState == .ready }
+    /// The remote API started the control (a tool needed it), and the user has not turned it on
+    /// or off since: the window shows a failure as a notice instead of an alert, which would hold
+    /// the app, and with it every call of the API, until someone at the Mac answers it
+    var controlStartedRemotely = false
 
     /// translates the text on the screen in place (see `ScreenTranslator`)
     let translator: ScreenTranslator
@@ -265,6 +269,27 @@ final class MirrorSession: ObservableObject, Identifiable {
     private func showRestingNotice() {
         guard toastExpiry == nil else { return }
         toast = translateResumeDeadline != nil ? Self.translateResumeNotice : lastingNotice
+    }
+
+    // MARK: Remote API
+
+    /// A program acted on the device through the remote API a moment ago: the window shows it
+    @Published private(set) var isRemotelyControlled = false
+    private var remoteControlExpiry: AnyCancellable?
+
+    /// A remote client acted on the device: the window shows it for `seconds` from now
+    func noteRemoteControl(for seconds: TimeInterval) {
+        isRemotelyControlled = true
+        remoteControlExpiry = schedule(seconds) { [weak self] in
+            self?.remoteControlExpiry = nil
+            self?.isRemotelyControlled = false
+        }
+    }
+
+    /// The remote API was turned off: the window stops showing it at once
+    func endRemoteControl() {
+        remoteControlExpiry = nil
+        isRemotelyControlled = false
     }
 
     /// screen size in macOS points at 100 % (oriented like the image)

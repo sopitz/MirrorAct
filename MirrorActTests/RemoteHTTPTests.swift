@@ -162,6 +162,9 @@ final class RemoteHTTPTests: RemoteServerTestCase {
                                        body: Data("{\"x\":1,\"y\":1}".utf8))
             XCTAssertEqual(reply.status, 403)
             XCTAssertEqual(reply.errorKind, "forbidden")
+            // the settings offer no list of allowed origins, so the answer does not send anyone there
+            XCTAssertFalse(reply.errorMessage?.localizedCaseInsensitiveContains("settings") ?? true,
+                           reply.errorMessage ?? "")
         }
         try await assertEqual(try await send("GET", "/mcp", port: port, headers: ["Origin": "http://localhost:3000"]).status, 403)
         XCTAssertTrue(toolbox.calls.isEmpty)

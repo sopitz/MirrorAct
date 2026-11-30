@@ -27,7 +27,7 @@ final class RemoteServer: ObservableObject {
         /// every request must carry it; empty refuses every request
         var token: String
         /// origins of web pages whose requests are let through; empty by default (see
-        /// `RemoteAccess`)
+        /// `RemoteAccess`), and the app's settings offer none
         var allowedOrigins: [String]
 
         init(port: UInt16, networkAccess: NetworkAccess = .loopback, token: String, allowedOrigins: [String] = []) {

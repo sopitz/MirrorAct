@@ -60,8 +60,9 @@ eintragen. Dasselbe Team signiert den Agent für die Bedienung von iPhone und iP
 | `MirrorAct/Text` | Text auf dem Bildschirm: `TextRecognizer` (Vision; `LeadingMark` lässt ein Symbol weg, das als Zeichen vor einer Zeile gelesen wurde, `LineTone` misst, wie hell und wie farbig die Buchstaben einer Zeile sind), `FramePixels` (Vorschaubilder und Farben direkt aus dem Bild), `ScreenTranslator` (ein `FrameProcessor` im `FrameSink`: liest, übersetzt und zeichnet neben den Bildern her), `TranslationCompositor` mit `BlockPlacement`, `BlockTextMask` und `ChromaPlane` (zeichnet die Übersetzungen in eine Kopie des Bildes, in dessen eigenem Pixelformat und in der Grösse des ursprünglichen Textes), `TranslationEngine` (die Schnittstelle, die jeder Übersetzer erfüllt), `TranslationEngines` (wählt, was laut Einstellungen übersetzt), `AppleTranslationEngine` (Apples Translation-Framework; ordnet die Texte mit `LanguageMatching` nach Sprachen und sendet die kurzen Beschriftungen eines Bildschirms zusammen, `AppleTranslationJoining`; die Sitzungen leben in einem unsichtbaren Hilfsfenster, `AppleTranslationHost`), `LLMTranslationEngine` (Sprachmodell-Dienste mit dem Schlüssel des Nutzers aus `KeychainStore`) |
 | `MirrorAct/Text/Core` | der Teil, der nur Foundation verwendet (und CoreGraphics, wo es das gibt), damit andere MirrorAct-Apps ihn verwenden können: `TextLayout` (Zeilen zu Absätzen; lässt die Statusleiste weg und, für «Übersetzen», die als Buchstaben gelesenen Symbole von Listeneinträgen und die Bildschirmtastatur, hält den Titel eines Eintrags an der Helligkeit der Buchstaben von seiner Zusammenfassung getrennt und den Titel einer Leiste an ihrem Grund von einer Zeile darunter, markiert abgeschnittene Zeilen), `TextTracking` (die Werte, die Texterkennung, Tracker und Zeichnen austauschen), `LumaImage` (Vorschaubilder), `OverlayTracker` mit `MotionEstimator`, `ReadingPlan` und `BlockPatch` (hält Übersetzungen auf ihrem Text, während sich der Inhalt bewegt, und entscheidet, was wann gelesen und was wann zum Übersetzen geschickt wird), `YCbCrColor`, `LLMProvider`/`LLMWire`/`TranslationPrompt` (was an einen Dienst geht und wie seine Antworten gelesen werden, ohne Netzwerk), `LanguageMatching` (die Sprache jedes Textes und des Bildschirms, und wann macOS nach einer Sprache gefragt werden darf). Seine Regeln stehen in seinen Kommentaren, und wer eine Regel ändert, beschreibt die Änderung dort. Die Tests liegen in `MirrorActTests/TextCore` (mit einem Simulator scrollender Telefonbildschirme und einem Prüfstand, `Tracking*.swift`) |
 | `MirrorAct/Editor` | Editor, `DuoRenderer`, `VideoFramer` (AVVideoComposition + Export) |
+| `MirrorAct/Remote` | die Fernsteuerungs-API (experimentell): `RemoteServer` (die Seite der App, auf dem Main Actor) betreibt `RemoteHTTPServer` (`NWListener`, HTTP/1.1 mit Keep-Alive und Grenzen; `RemoteHTTP` liest und schreibt die Nachrichten) und `RemoteAPI` (wer fragen darf: `RemoteAccess` prüft das Token in konstanter Zeit und weist Webseiten an ihrem Origin ab, `RemoteLoginThrottle` sperrt einen Client nach zehn falschen Tokens; danach `RemoteREST` für `/v1` und `RemoteMCP` für `/mcp`, Streamable HTTP ohne Sitzungen). `RemoteToolCatalog` nennt die Werkzeuge, ihre JSON-Schemas und Routen für beide; `RemoteTool` ist alles, was Server und Werkzeugkasten teilen. `DeviceToolbox` führt die Werkzeuge über `RemoteDeviceHost` (`AppDeviceHost` ist die App) auf den gespiegelten Geräten aus, mit `RemoteArguments`, `RemoteScreenSpace` (Positionen), `RemoteScreen` (Warten auf ein ruhiges Bild, Kodieren) und `RemoteUITree` (die Quelle von WebDriverAgent, der Dump von uiautomator). `RemoteAPIController` betreibt den Server so, wie die Einstellungen es sagen, hält das Token (`RemoteToken`, `RemoteTokenStore` im Schlüsselbund) und sagt den Spiegelfenstern, welches Gerät ein Programm bedient |
 | `MirrorAct/Intents` | App Intents für Kurzbefehle |
-| `MirrorAct/Launcher` | Startfenster, Einstellungen |
+| `MirrorAct/Launcher` | Startfenster, Einstellungen (der Tab «Fernsteuerung» ist `RemoteSettingsView`) |
 | `MirrorAct/Localization` | String Catalogs (Englisch als Quelle, deutsche und vereinfachte chinesische Übersetzung), Info.plist und Siri-Phrasen |
 | `Shared` | `DeviceProfiles.json` – die Gerätebauformen (Notch, Dynamic Island, Kameraloch, Ecken, Rand, Tasten, Punkte, ppi; bei einem faltbaren Gerät auch der innere Bildschirm, unter `unfolded`) für alle MirrorAct-Apps; als Ressource in die App gebündelt; ausserhalb der App kompilierte Swift-Werkzeuge (z. B. mit swiftc) können mit `MIRRORACT_DEVICE_PROFILES` darauf zeigen; andere MirrorAct-Apps lesen dieselbe Datei. `scripts/build.sh` prüft sie als striktes JSON (keine Kommas am Ende), und die App bricht beim Start bei unbekannten Schlüsseln oder widersprüchlichen Einträgen ab. Ein Name darin, der eine Übersetzung braucht, bekommt einen manuellen Eintrag in `MirrorAct/Localization/Localizable.xcstrings`, weil der Compiler ihn nicht extrahieren kann |
 | `Agent` | MirrorActs Zusatzbefehle für WebDriverAgent (schnelle Berührungen), von `scripts/build-agent.sh` mitkompiliert |
@@ -82,7 +83,8 @@ beendet «Übersetzen» in jedem Fenster. Eine weitere experimentelle Funktion b
 `AppSettings.featureGate` danach. `ExperimentalFeaturesTests`, `MirrorSessionTests` und
 `ShowcaseTests` zeigen die Sperren; jeder dieser Tests schlägt ohne seine Sperre fehl. Tests, die
 «Übersetzen» über eine Sitzung einschalten, schalten zuerst die Einstellung ein
-(`setExperimentalFeatures` in `MirrorActTests/TestSupport.swift`).
+(`setExperimentalFeatures` in `MirrorActTests/TestSupport.swift`). Die Fernsteuerungs-API ist die
+andere experimentelle Funktion (siehe unten).
 
 «Text» liest das aktuelle Bild, wie das Gerät es gesendet hat (`FrameSink.latestSource`, also den
 eigenen Text des Geräts auch, wenn «Übersetzen» an ist), mit `TextRecognizer` und kopiert
@@ -244,6 +246,34 @@ in `MirrorActTests/TextCore/Frames`: Wechsel der Seite, darunter die letzte Zeil
 Navigationsleiste in `DisplayLastRow`, und ein Wert, der weiterzählt), `TextLayoutKeyboardTests`
 (die Tastatur) und `TextLayoutTests` (der Grund einer Leiste).
 
+### Die Fernsteuerungs-API
+
+Auch die Fernsteuerungs-API (`MirrorAct/Remote`, Einstellungen → Fernsteuerung) ist experimentell:
+`FeatureGate` führt sie als `Feature.remoteAPI` und den Tab `.remote`, und mit ausgeschalteten
+«Experimentellen Funktionen» läuft der Server nicht, was `AppSettings.remoteAPIEnabled` auch sagt.
+`RemoteAPIController.shared` folgt den Einstellungen, sobald die App läuft (`AppDelegate` ruft nach
+`AppModel.start()` `activate()` auf und beim Beenden `deactivate()`): Er startet den Server, startet
+ihn auf einem anderen Port oder mit anderem Netzwerkzugang neu, gibt ihm ein neues Token, ohne den
+Port zu schliessen, und stoppt ihn. Das Token wird erst aus dem Schlüsselbund gelesen, wenn die API
+eingeschaltet wird, beim ersten Mal erstellt (`RemoteToken.generate`, 32 Zufallsbytes) und nie
+hinter dem Rücken des Benutzers ersetzt, wenn der Schlüsselbund es nicht herausgibt. Debug-Builds
+nehmen ein beim Start mitgegebenes Token, `-remoteAPIToken <token>`, und halten es nur im
+Speicher, damit ein Build zum Ausprobieren die API ohne Schlüsselbund betreiben kann; mit
+`-experimentalFeatures YES -remoteAPIEnabled YES -remoteAPIPort <port>` braucht er auch keine
+geänderten Einstellungen. Release-Builds übergehen das Argument.
+
+Der Server weiss nichts von Geräten und der Werkzeugkasten nichts von HTTP: Der Server liest und
+prüft eine Anfrage abseits des Main Threads und ruft dann `RemoteToolbox.call` auf, das
+`DeviceToolbox` auf dem Main Actor ausführt, ohne ihn zu blockieren, die Werkzeuge eines Geräts der
+Reihe nach (`RemoteDeviceLane`). Jeder Aufruf endet in einer `RemoteActivity`: Der Controller
+schreibt sie ins Log, nie mit dem Token, und die Sitzung des Geräts, auf das er wirkte, zeigt zehn
+Sekunden lang das Schild «Fernsteuerung» (`MirrorSession.noteRemoteControl`, `MirrorHUD`). Ein Gerät,
+das die API öffnet, bekommt sein Fenster, ohne dass die App aktiviert wird
+(`present(activating: false)`), und eine Bedienung, die die API startet und die fehlschlägt, erscheint
+als Hinweis statt als Dialog (`MirrorSession.controlStartedRemotely`), weil ein modaler Dialog jeden
+Aufruf aufhielte, bis jemand antwortet. Kein Aufruf der API darf auf eine Antwort in einem Dialog am
+Mac warten.
+
 ## Ohne Gerät testen
 
 Ohne Gerät lässt sich die Darstellung prüfen:
@@ -275,10 +305,11 @@ anderen Ordner), schreibt die ganze Ausgabe dort nach `test.log` und zeigt die F
 Zahl der ausgeführten Tests. Jede `TRACKING_*`-Variable gibt es an die Tests weiter (siehe den
 Prüfstand unten).
 
-Als Host startet die App ohne ihr Startfenster, ohne AirPlay-Empfänger, USB und adb, hält ihre
-Einstellungen von den eigenen getrennt (Domain `io.github.sopitz.MirrorAct.tests`, geleert, wenn
-ein Lauf beginnt und wenn er endet; API-Schlüssel unter einem eigenen Namen im Schlüsselbund) und
-schreibt nur ins Systemlog. Zwei Testläufe gleichzeitig teilen diese Domain und stören einander:
+Als Host startet die App ohne ihr Startfenster, ohne AirPlay-Empfänger, USB und adb, betreibt die
+Fernsteuerungs-API nicht, hält ihre Einstellungen von den eigenen getrennt (Domain
+`io.github.sopitz.MirrorAct.tests`, geleert, wenn ein Lauf beginnt und wenn er endet; API-Schlüssel
+und das Token der Fernsteuerungs-API unter eigenen Namen im Schlüsselbund) und schreibt nur ins
+Systemlog. Zwei Testläufe gleichzeitig teilen diese Domain und stören einander:
 immer nur einen laufen lassen.
 
 Einige Tests öffnen echte Fenster. `PresentationTests` zeigt ein Spiegelfenster, holt die App nach
@@ -334,6 +365,19 @@ gewählt, dass jeder ohne die Regel, die er schützt, noch fehlschlägt (`TestBu
 `OverlayTrackerCountdownTests` läuft der Absatz aus zwei Grössen, der `isSplitByAMovement` für jede
 Zeile eines Absatzes schützt, nur im Release-Build); ein Release-Build oder
 `TRACKING_ALL=1 scripts/test.sh` spielt alle.
+
+Die Tests der Fernsteuerungs-API brauchen kein Gerät und öffnen kein Fenster:
+`RemoteHTTPParserTests` und `RemoteAccessTests` (ohne Netzwerk), `RemoteHTTPTests`,
+`RemoteRESTTests` und `RemoteMCPTests` (ein echter Server auf 127.0.0.1 und ::1, Port 0, mit einem
+Stellvertreter als Werkzeugkasten, `RemoteTestSupport.swift`), `RemoteToolboxTests`,
+`RemoteUITreeTests` und `RemoteScreenSpaceTests` (der Werkzeugkasten mit Stellvertretern für App und
+Bedienung, auf Sitzungen mit synthetischen Bildern, echtes Vision), `RemoteSettingsTests`
+(Einstellungen, Sperre, Token), `RemoteAPIControllerTests` (der Controller mit einem Token-Speicher
+im Arbeitsspeicher, der den Einstellungen folgt, und durchgehend durch den echten Werkzeugkasten
+ohne Gerät) und `RemoteControlIndicatorTests` (das Schild, die Menüeinträge, ein fehlgeschlagener
+Start als Hinweis). Kein Test bindet alle Netzwerkschnittstellen, was die Frage der macOS-Firewall
+auslösen könnte, und keiner berührt das Token des Benutzers: Der Schlüsselbund-Test nimmt den
+Dienstnamen der Tests und ein eigenes Konto.
 
 ### Der Prüfstand für das Nachführen
 
@@ -429,8 +473,9 @@ Die Bilder in `docs/` zeichnet die App selbst aus ihren echten Ansichten, im Deb
 (`scripts/build.sh --debug` installiert ihn nach `~/Applications/MirrorAct.app`):
 
 - `~/Applications/MirrorAct.app/Contents/MacOS/MirrorAct --showcase <ordner>` schreibt
-  `mirror.png`, `start-window.png`, `editor.png` und `framed.png` mit einem Testbild auf dem Gerät
-  und beendet sich;
+  `mirror.png`, `start-window.png`, `editor.png` und `framed.png` mit einem Testbild auf dem Gerät,
+  dazu `remote-settings.png` (Einstellungen → Fernsteuerung mit eingeschalteter API und einem
+  erfundenen Token, nie einem echten), und beendet sich;
 - beim Spiegeln schreibt die Distributed Notification `io.github.sopitz.MirrorAct.android-test` mit
   `cmd=showcase device=<serial> path=<ordner>` (gesendet wie oben gezeigt) dieselben Bilder aus
   genau diesem Fenster, mit dem live gespiegelten Bild auf dem Gerät. (Die Notification
@@ -449,6 +494,8 @@ Werkzeugleiste zeigt «Übersetzen» als eingeschaltet; das dabei geschriebene `
 auch angeschlossen sind (`MirrorAct/App/Showcase.swift`); danach in JPEG mit 1600 px Breite
 umwandeln, in der Qualität der Bilder in `docs/`, etwa mit
 `sips -s format jpeg -s formatOptions 85 -Z 1600 mirror.png --out docs/mirror.jpg`.
+`remote-settings.png` ist höher als breit und schon 1600 px breit: ohne `-Z` umwandeln
+(`sips -s format jpeg -s formatOptions 85 remote-settings.png --out docs/remote-settings.jpg`).
 Keine nachgebauten oder retuschierten Bilder.
 
 Format wie die vorhandenen: JPEG, 1600 px breit; PNG nur, wo Transparenz nötig ist. Keine privaten

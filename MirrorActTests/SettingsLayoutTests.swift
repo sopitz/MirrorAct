@@ -40,12 +40,29 @@ final class SettingsLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(height + SettingsView.windowChrome, smallScreen)
     }
 
+    /// the remote page at its longest: the API on, with the token and the setup of clients
+    func testRemoteFitsOnSmallScreen() {
+        let settings = AppSettings.shared
+        let enabled = settings.remoteAPIEnabled
+        defer { settings.remoteAPIEnabled = enabled }
+        settings.remoteAPIEnabled = true
+        let height = pageHeight(RemoteSettingsView(preview: Self.remotePreview), visibleHeight: smallScreen)
+        XCTAssertLessThanOrEqual(height + SettingsView.windowChrome, smallScreen)
+    }
+
+    /// the remote page as the README picture shows it, with a made-up token
+    private static let remotePreview = RemoteSettingsView.Preview(port: 8790, network: true,
+                                                                   state: .listening(port: 8790),
+                                                                   token: RemoteToken.generate())
+
     /// on large screens everything stays visible without scrolling
     func testPagesKeepTheirFullHeightOnLargeScreens() {
         XCTAssertEqual(pageHeight(GeneralSettingsView(), visibleHeight: largeScreen),
                        naturalHeight(GeneralSettingsView()), accuracy: 1)
         XCTAssertEqual(pageHeight(DesignSettingsView(), visibleHeight: largeScreen),
                        naturalHeight(DesignSettingsView()), accuracy: 1)
+        XCTAssertEqual(pageHeight(RemoteSettingsView(preview: Self.remotePreview), visibleHeight: largeScreen),
+                       naturalHeight(RemoteSettingsView(preview: Self.remotePreview)), accuracy: 1)
     }
 
     /// windowChrome must cover the title bar and toolbar of the real settings window

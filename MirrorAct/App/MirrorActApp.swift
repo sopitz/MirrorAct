@@ -53,13 +53,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
         Log.info("MirrorAct starting")
-        MainActor.assumeIsolated { AppModel.shared.start() }
+        MainActor.assumeIsolated {
+            AppModel.shared.start()
+            // the remote API runs from here on whenever the settings say so
+            RemoteAPIController.shared.activate()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            RemoteAPIController.shared.deactivate()
             AppModel.shared.receiver.stop()
             AppModel.shared.stopAndroid()
         }
@@ -108,6 +113,14 @@ struct MirrorCommands: Commands {
             }
             Button("Control Device") { mirror?.toggleControl() }
                 .keyboardShortcut("c", modifiers: [.command, .option])
+            // only while the remote API runs (Settings → Remote, experimental)
+            if settings.remoteAPIActive {
+                Button("Stop Remote Control") {
+                    MainActor.assumeIsolated {
+                        if let mirror { mirror.stopRemoteControl() } else { RemoteAPIController.shared.stopRemoteControl() }
+                    }
+                }
+            }
             Divider()
             Button("Larger") { mirror?.zoomIn() }
                 .keyboardShortcut("+")
