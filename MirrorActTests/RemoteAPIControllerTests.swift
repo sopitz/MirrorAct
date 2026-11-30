@@ -367,6 +367,30 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         XCTAssertFalse(session.isRemotelyControlled)
     }
 
+    // MARK: The log
+
+    /// The log keeps the reason of a failed call without the text read from the device's screen,
+    /// which the caller gets in the answer
+    func testTheLogKeepsNoTextFromTheScreen() {
+        let reason = RemoteAPIController.loggedReason
+        XCTAssertEqual(reason("2 lines match \"Code\": \"Your code is 123456\" at 10, 20; \"Code: 99\" at 30, 40. Tap one of them by its position."),
+                       "2 lines match \"…\"")
+        XCTAssertEqual(reason("No line on the screen reads or contains \"Balance\". read_text lists the text on the screen."),
+                       "No line on the screen reads or contains \"…\". read_text lists the text on the screen.")
+        XCTAssertEqual(reason("The agent on iPhone could not read the elements: element \"Secret\" is gone"),
+                       "The agent on iPhone could not read the elements")
+        XCTAssertEqual(reason("uiautomator on Pixel gave no hierarchy: <node text=\"hello"),
+                       "uiautomator on Pixel gave no hierarchy")
+        XCTAssertEqual(reason("The agent could not be started on the device:\nerror: something"),
+                       "The agent could not be started on the device:")
+        // a quote that does not end, curly quotes, and a long message
+        XCTAssertEqual(reason("No line reads \"Code: 1234"), "No line reads …")
+        XCTAssertEqual(reason("Xcode doesn’t know “Anna’s iPhone” yet."), "Xcode doesn’t know “…” yet.")
+        XCTAssertEqual(reason(String(repeating: "a", count: 300)), String(repeating: "a", count: 120) + "…")
+        XCTAssertEqual(reason("Phone is still connecting. Try again in a moment."),
+                       "Phone is still connecting. Try again in a moment.")
+    }
+
     // MARK: End to end
 
     /// The real server and the real toolbox of the app, with no device: list_devices answers over

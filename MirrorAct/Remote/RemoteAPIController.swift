@@ -216,10 +216,10 @@ final class RemoteAPIController: ObservableObject {
 
     // MARK: Activity
 
-    /// Every tool call: a line in the log (never the token), and the mirror window of the device
-    /// it acted on shows that for a while
+    /// Every tool call: a line in the log (never the token, nor what was read from the screen),
+    /// and the mirror window of the device it acted on shows that for a while
     private func record(_ activity: RemoteActivity) {
-        let outcome = activity.error.map { "failed: \($0)" } ?? "done"
+        let outcome = activity.error.map { "failed: \(Self.loggedReason($0))" } ?? "done"
         Log.info("Remote API: \(activity.tool) on \(activity.device ?? "the current device") from \(activity.client) (\(activity.via)), \(outcome)")
         // A call that ends after the API was turned off ("Stop Remote Control") was cancelled:
         // the window has just said that remote control is off and does not show it again.
@@ -227,6 +227,30 @@ final class RemoteAPIController: ObservableObject {
         guard server.configuration != nil, activity.tool != RemoteToolCatalog.listDevices.name,
               let session = DeviceToolbox.session(named: activity.device, among: sessions()) else { return }
         session.noteRemoteControl(for: indicatorDuration)
+    }
+
+    /// What the log keeps of the message of a failed call: its first part, before the details
+    /// that follow a colon or a line break, with quoted text left out. A message can hold text
+    /// read from the device's screen (the lines a tap on text matched, an error of the agent);
+    /// the caller gets it in the answer, but the log, which users attach to issues, does not.
+    nonisolated static func loggedReason(_ message: String) -> String {
+        var reason = message
+            .replacingOccurrences(of: "\"[^\"\n]*\"", with: "\"…\"", options: .regularExpression)
+            .replacingOccurrences(of: "“[^”\n]*”", with: "“…”", options: .regularExpression)
+        if let end = [reason.range(of: ": "), reason.range(of: "\n")].compactMap({ $0?.lowerBound }).min() {
+            reason = String(reason[..<end])
+        }
+        // a quote that does not end before the cut
+        let straight = reason.filter { $0 == "\"" }.count
+        if straight % 2 == 1, let open = reason.lastIndex(of: "\"") {
+            reason = String(reason[..<open]) + "…"
+        }
+        if reason.filter({ $0 == "“" }).count > reason.filter({ $0 == "”" }).count,
+           let open = reason.lastIndex(of: "“") {
+            reason = String(reason[..<open]) + "…"
+        }
+        let limit = 120
+        return reason.count > limit ? String(reason.prefix(limit)) + "…" : reason
     }
 
     private func endIndicators() {
