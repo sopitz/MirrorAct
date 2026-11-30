@@ -72,7 +72,7 @@ final class RemoteAPI: @unchecked Sendable {
         if let origin = request.header("Origin"), !access.allows(origin: origin) {
             Log.info("Remote API: refused \(request.method) \(request.path) from \(client), sent by a web page (Origin \(origin))")
             return .error(403, kind: "forbidden",
-                          "Requests from web pages are refused (Origin \(origin)). MirrorAct's settings can allow an origin.")
+                          "Requests from web pages are refused (Origin \(origin)). Call the API from a program, a script or an MCP client, which send no Origin header.")
         }
         let headers = request.headerValues("Authorization")
         let offered = headers.count == 1 ? RemoteAccess.bearerToken(in: headers[0]) : nil
