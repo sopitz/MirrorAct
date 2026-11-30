@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Images for the README from the app's real views (debug builds only).
 /// The app draws its own windows into images; the iPhone image comes from the running
-/// mirroring (otherwise a test image).
+/// mirroring (otherwise a test image). Settings → Remote is drawn with a made-up token.
 ///   MirrorAct --showcase <folder>             without a device, with a test image
 ///   running app: DistributedNotification "io.github.sopitz.MirrorAct.showcase", userInfo["dir"]
 @MainActor
@@ -53,6 +53,7 @@ enum Showcase {
         write(startWindow(scale: scale), dir, "start-window.png")
         if let editor = editor(screen: screen, model: model, scale: scale) { write(editor, dir, "editor.png") }
         write(framed(screen: screen, profile: profile), dir, "framed.png")
+        write(remoteSettings(scale: scale), dir, "remote-settings.png")
         Log.info("Showcase: \(dir.path) (live frame: \(live?.sink.latest != nil))")
     }
 
@@ -118,6 +119,26 @@ enum Showcase {
         guard let content = snapshot(EditorView(document: document), size: size, scale: scale) else { return nil }
         return windowShot(content, size: size, title: String(localized: "Edit – \(document.title)"),
                           canvas: CGSize(width: 1320, height: 900), scale: scale)
+    }
+
+    /// A made-up token for the picture of Settings → Remote, never a real one (the page shows it
+    /// masked anyway)
+    static let exampleToken = RemoteToken.prefix + "EXAMPLE-only-for-the-README-picture-0000000"
+
+    /// Settings → Remote with the API on for this Mac, port 8790 and the made-up token, in a
+    /// window titled like the tab, on a canvas 800 points (1600 pixels at 2x) wide. Neither the
+    /// settings nor the keychain are read or changed.
+    private static func remoteSettings(scale: CGFloat) -> CGImage? {
+        let port = AppSettings.defaultRemoteAPIPort
+        let preview = RemoteSettingsView.Preview(port: port, network: false, state: .listening(port: UInt16(port)),
+                                                 token: exampleToken)
+        let view = RemoteSettingsView(preview: preview)
+            .frame(width: SettingsView.width)
+            .fixedSize(horizontal: false, vertical: true)
+        guard let content = snapshot(view, scale: scale) else { return nil }
+        let page = size(of: content, scale)
+        return windowShot(content, size: page, title: String(localized: "Remote"),
+                          canvas: CGSize(width: 800, height: page.height + 28 + 160), scale: scale)
     }
 
     /// Result: screenshot with frame, gradient and shadow (16:9)
