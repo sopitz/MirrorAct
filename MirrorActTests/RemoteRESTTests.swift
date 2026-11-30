@@ -183,6 +183,23 @@ final class RemoteRESTTests: RemoteServerTestCase {
     }
 
     @MainActor
+    func testNumbersOutsideTheRangeOfADecimalAreEchoed() async throws {
+        let (_, toolbox, port) = try await startServer()
+        // the toolbox puts a tap's duration into its result; NSDecimalNumber has no room for
+        // these numbers, and a NaN would end the app in JSONSerialization
+        toolbox.answer { _, arguments in .text("Tapped.", structured: .object(arguments)) }
+        let reply = try await send("POST", "/v1/devices/a/tap?x=1e200&y=1e128&duration=1e-300", port: port)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(reply.json, ["device": "a", "x": .number(1e200), "y": .number(1e128), "duration": .number(1e-300)])
+        let body = try await post("/v1/devices/a/swipe", port: port,
+                                  json: ["fromX": 1.5e300, "fromY": 2, "toX": -1e-310, "toY": 4, "duration": 1e-200])
+        XCTAssertEqual(body.status, 200)
+        XCTAssertEqual(body.json?["fromX"], .number(1.5e300))
+        XCTAssertEqual(body.json?["toX"], .number(-1e-310))
+        XCTAssertEqual(body.json?["duration"], .number(1e-200))
+    }
+
+    @MainActor
     func testToolErrorsAnswerWithTheStatusOfTheirKind() async throws {
         let (_, toolbox, port) = try await startServer()
         let kinds: [(RemoteToolError.Kind, Int, String)] = [

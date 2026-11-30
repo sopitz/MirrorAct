@@ -271,6 +271,27 @@ final class RemoteMCPTests: RemoteServerTestCase {
         XCTAssertEqual(empty.json?["error"]?["code"], .number(Double(RemoteMCP.invalidRequest)))
     }
 
+    @MainActor
+    func testNumbersOutsideTheRangeOfADecimalAreEchoed() async throws {
+        let (_, toolbox, port) = try await startServer()
+        // as ids: NSDecimalNumber has no room for these, and a NaN would end the app in JSONSerialization
+        for id in ["1e200", "1e-300", "1e128", "-1.5e300", "1.7976931348623157e308"] {
+            let reply = try await send("POST", "/mcp", port: port, headers: ["Content-Type": "application/json"],
+                                       body: Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"ping"}"#.utf8))
+            XCTAssertEqual(reply.status, 200, id)
+            XCTAssertEqual(reply.json?["id"], .number(try XCTUnwrap(Double(id))), id)
+        }
+        // as arguments that come back in the result, structured and as text
+        toolbox.answer { _, arguments in RemoteToolResult(content: [], structured: .object(arguments)) }
+        let reply = try await send("POST", "/mcp", port: port, headers: ["Content-Type": "application/json"], body: Data(
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tap","arguments":{"x":1e200,"y":1e128,"duration":1e-300}}}"#.utf8))
+        XCTAssertEqual(reply.status, 200)
+        let expected: JSONValue = ["x": .number(1e200), "y": .number(1e128), "duration": .number(1e-300)]
+        XCTAssertEqual(reply.json?["result"]?["structuredContent"], expected)
+        let text = try XCTUnwrap(reply.json?["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue)
+        XCTAssertEqual(try JSONValue.parse(Data(text.utf8)), expected)
+    }
+
     // MARK: Activity
 
     @MainActor

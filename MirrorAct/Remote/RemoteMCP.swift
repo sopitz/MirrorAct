@@ -196,7 +196,10 @@ enum RemoteMCP {
 
     // MARK: JSON-RPC
 
-    /// The id of a request as it may be echoed: a string or a number; nil otherwise
+    /// The id of a request as it may be echoed: a string or a number; nil otherwise. A number is
+    /// kept as a Double, like every number of `JSONValue`, so an integer id beyond 2^53 comes
+    /// back rounded. Clients count their ids up from 0 or 1, and one in JavaScript cannot even
+    /// write such an id exactly.
     static func validID(_ id: JSONValue?) -> JSONValue? {
         switch id {
         case .string?, .number?: return id

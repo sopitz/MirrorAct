@@ -73,8 +73,12 @@ enum JSONValue: Equatable, Sendable {
         case let .bool(value): return value
         case let .number(value):
             if value.rounded() == value, abs(value) < 9_007_199_254_740_992 { return Int64(value) }
-            if value.isFinite { return NSDecimalNumber(string: "\(value)", locale: Locale(identifier: "en_US_POSIX")) }
-            return value
+            guard value.isFinite else { return value }
+            // NSDecimalNumber covers exponents from -128 to 127 only and is NaN beyond (1e200,
+            // 1e-300), which JSONSerialization refuses with an exception that ends the app. Such
+            // a number is written as a Double instead: 17 digits, read back exactly.
+            let decimal = NSDecimalNumber(string: "\(value)", locale: Locale(identifier: "en_US_POSIX"))
+            return decimal.decimalValue.isNaN ? NSNumber(value: value) : decimal
         case let .string(value): return value
         case let .array(values): return values.map(\.any)
         case let .object(values): return values.mapValues(\.any)
