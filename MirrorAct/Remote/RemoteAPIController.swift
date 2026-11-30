@@ -122,34 +122,56 @@ final class RemoteAPIController: ObservableObject {
     }
 
     private var lastWanted: Wanted?
+    /// the keychain is being read, off the main thread
+    private var loadingToken = false
 
     private func apply(_ wanted: Wanted) {
         lastWanted = wanted
         // (the server logs when it listens and when it stops)
-        guard Self.runs(wanted), let token = currentToken(),
+        guard Self.runs(wanted), let token,
               let configuration = Self.configuration(for: wanted, token: token) else {
             server.stop()
             devices?.isStopped = true
             endIndicators()
+            // the server starts once the token is read
+            if Self.runs(wanted), token == nil { loadToken() }
             return
         }
         devices?.isStopped = false
         server.start(configuration)
     }
 
-    /// The token in use, from the keychain the first time, made and stored if there is none
-    private func currentToken() -> String? {
-        if let token { return token }
-        switch tokens.load() {
+    /// Reads the token from the keychain, the first time the API is to run, and then applies the
+    /// settings again. The keychain may ask the user first (an item that another build of
+    /// MirrorAct wrote, a locked keychain), which would hold the app while it is read on the
+    /// main thread, at launch before any window is up; so it is read on another thread.
+    private func loadToken() {
+        guard !loadingToken else { return }
+        loadingToken = true
+        let tokens = tokens
+        Task { [weak self] in
+            let lookup = await Task.detached(priority: .userInitiated) { tokens.load() }.value
+            self?.tokenLoaded(lookup)
+        }
+    }
+
+    /// The keychain answered: the token in use, made and stored if there is none
+    private func tokenLoaded(_ lookup: RemoteTokenStore.Lookup) {
+        loadingToken = false
+        // a new token made meanwhile (Settings → Remote) stays
+        guard token == nil else { return }
+        switch lookup {
         case let .found(stored):
             token = stored
             tokenProblem = nil
         case .missing:
+            // a new item: macOS asks nothing for it
             store(RemoteToken.generate())
         case .unreadable:
+            // the server stays off until the user makes a new token or changes a setting
             tokenProblem = .unreadable
         }
-        return token
+        if token != nil, let lastWanted { apply(lastWanted) }
     }
 
     private func store(_ fresh: String) {
