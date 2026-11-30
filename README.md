@@ -350,7 +350,8 @@ devices in the network" off:
 
 Never forward the port on your router: the token would cross the internet in plain text. Behind a
 tunnel every request comes from 127.0.0.1, so ten requests with a wrong token within a minute, from
-anyone, lock every client out for a minute.
+anyone, block every request without the right token for a minute; clients with the right token
+are not affected.
 
 ### Tools
 
@@ -424,10 +425,16 @@ client's configuration. A client that only starts local programs (stdio) can rea
 - **In the mirror window**, a small badge "Remote control" shows for ten seconds after a program
   acted on the device. A device opened through the API gets its window without MirrorAct taking
   the keyboard from the app you work in.
-- Requests from web pages (with an `Origin` header) are refused, so a page in your browser cannot
-  reach the API. Ten requests with a wrong token within a minute lock that address out for a minute.
+- Requests from web pages and browsers (recognized by their `Origin` and `Sec-Fetch-*` headers) are
+  refused, so a page in your browser cannot reach the API. After ten requests with a missing or
+  wrong token within a minute, that address gets 429 for a minute on every request without the
+  right token; a client with the right token is never locked out.
+- MirrorAct serves at most 32 connections at once, at most 8 of them from one other computer, and
+  a new connection must send its first request within 10 seconds. A call stops when its client
+  closes the connection, for example after a timeout of its own.
 - Recordings land on the Mac's desktop, like ⌘R. Every call is written to the log
-  (`~/Library/Logs/MirrorAct.log`), without the token.
+  (`~/Library/Logs/MirrorAct.log`), without the token; refused requests at most once a minute per
+  address and reason.
 
 ## Privacy
 

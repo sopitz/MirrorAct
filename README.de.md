@@ -379,7 +379,8 @@ Geräte im Netzwerk erreichbar» aus lassen:
 
 Nie den Port am Router weiterleiten: Das Token ginge im Klartext durchs Internet. Hinter einem
 Tunnel kommt jede Anfrage von 127.0.0.1, zehn Anfragen mit falschem Token innerhalb einer Minute,
-von wem auch immer, sperren also jeden Client für eine Minute aus.
+von wem auch immer, sperren also für eine Minute jede Anfrage ohne das richtige Token; Clients mit
+dem richtigen Token betrifft das nicht.
 
 ### Werkzeuge
 
@@ -455,11 +456,16 @@ Konfiguration des Clients. Ein Client, der nur lokale Programme startet (stdio),
 - **Im Spiegelfenster** zeigt ein kleines Schild «Fernsteuerung» zehn Sekunden lang, dass ein
   Programm das Gerät bedient hat. Ein über die API geöffnetes Gerät bekommt sein Fenster, ohne dass
   MirrorAct der App, in der man arbeitet, die Tastatur wegnimmt.
-- Anfragen von Webseiten (mit einem `Origin`-Header) werden abgewiesen, eine Seite im Browser
-  erreicht die API also nicht. Zehn Anfragen mit falschem Token innerhalb einer Minute sperren diese
-  Adresse für eine Minute aus.
+- Anfragen von Webseiten und Browsern (erkennbar an den Headern `Origin` und `Sec-Fetch-*`) werden
+  abgewiesen, eine Seite im Browser erreicht die API also nicht. Nach zehn Anfragen ohne oder mit
+  falschem Token innerhalb einer Minute bekommt diese Adresse eine Minute lang 429 auf jede Anfrage
+  ohne das richtige Token; ein Client mit dem richtigen Token wird nie ausgesperrt.
+- MirrorAct bedient höchstens 32 Verbindungen gleichzeitig, höchstens 8 davon von einem anderen
+  Computer, und eine neue Verbindung muss ihre erste Anfrage innerhalb von 10 Sekunden senden. Ein
+  Aufruf bricht ab, wenn sein Client die Verbindung schliesst, etwa nach einem eigenen Timeout.
 - Aufnahmen landen auf dem Schreibtisch des Macs, wie mit ⌘R. Jeder Aufruf steht im Log
-  (`~/Library/Logs/MirrorAct.log`), ohne das Token.
+  (`~/Library/Logs/MirrorAct.log`), ohne das Token; abgewiesene Anfragen höchstens einmal pro
+  Minute je Adresse und Grund.
 
 ## Datenschutz
 
