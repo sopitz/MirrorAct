@@ -140,7 +140,8 @@ struct RemoteSettingsView: View {
         case .stopped, .starting:
             return ("hourglass", .secondary, String(localized: "Starting …"))
         case let .listening(port):
-            let port = Int(port)
+            // as digits only: a number would be written with the locale's grouping ("8.790")
+            let port = String(port)
             guard network.wrappedValue else {
                 return ("checkmark.circle.fill", .green,
                         String(localized: "Listening on port \(port) – only programs on this Mac can connect."))
@@ -154,10 +155,10 @@ struct RemoteSettingsView: View {
                     String(localized: "Listening on port \(port) – also for other devices in the network, at \(addresses.joined(separator: ", "))."))
         case let .failed(.portInUse(port)):
             return ("exclamationmark.triangle.fill", .orange,
-                    String(localized: "Port \(Int(port)) is in use by another program – choose another port."))
+                    String(localized: "Port \(String(port)) is in use by another program – choose another port."))
         case let .failed(.other(message)):
             return ("exclamationmark.triangle.fill", .orange,
-                    String(localized: "MirrorAct can’t listen on port \(appliedPort): \(message)"))
+                    String(localized: "MirrorAct can’t listen on port \(String(appliedPort)): \(message)"))
         }
     }
 

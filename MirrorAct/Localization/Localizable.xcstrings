@@ -6534,82 +6534,82 @@
         }
       }
     },
-    "Listening on port %lld – only programs on this Mac can connect." : {
+    "Listening on port %@ – only programs on this Mac can connect." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bereit auf Port %lld – nur Programme auf diesem Mac können sich verbinden."
+            "value" : "Bereit auf Port %@ – nur Programme auf diesem Mac können sich verbinden."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "正在端口 %lld 上监听 — 仅限这台 Mac 上的程序连接。"
+            "value" : "正在端口 %@ 上监听 — 仅限这台 Mac 上的程序连接。"
           }
         }
       }
     },
-    "Listening on port %lld – also for other devices in the network." : {
+    "Listening on port %@ – also for other devices in the network." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bereit auf Port %lld – auch für andere Geräte im Netzwerk."
+            "value" : "Bereit auf Port %@ – auch für andere Geräte im Netzwerk."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "正在端口 %lld 上监听 — 网络中的其他设备也可连接。"
+            "value" : "正在端口 %@ 上监听 — 网络中的其他设备也可连接。"
           }
         }
       }
     },
-    "Listening on port %lld – also for other devices in the network, at %@." : {
+    "Listening on port %@ – also for other devices in the network, at %@." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bereit auf Port %lld – auch für andere Geräte im Netzwerk, unter %@."
+            "value" : "Bereit auf Port %@ – auch für andere Geräte im Netzwerk, unter %@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "正在端口 %lld 上监听 — 网络中的其他设备也可通过 %@ 连接。"
+            "value" : "正在端口 %@ 上监听 — 网络中的其他设备也可通过 %@ 连接。"
           }
         }
       }
     },
-    "Port %lld is in use by another program – choose another port." : {
+    "Port %@ is in use by another program – choose another port." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Port %lld wird von einem anderen Programm belegt – einen anderen Port wählen."
+            "value" : "Port %@ wird von einem anderen Programm belegt – einen anderen Port wählen."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "端口 %lld 已被其他程序占用 — 请选择其他端口。"
+            "value" : "端口 %@ 已被其他程序占用 — 请选择其他端口。"
           }
         }
       }
     },
-    "MirrorAct can’t listen on port %lld: %@" : {
+    "MirrorAct can’t listen on port %@: %@" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MirrorAct kann Port %lld nicht öffnen: %@"
+            "value" : "MirrorAct kann Port %@ nicht öffnen: %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "MirrorAct 无法在端口 %lld 上监听：%@"
+            "value" : "MirrorAct 无法在端口 %@ 上监听：%@"
           }
         }
       }
