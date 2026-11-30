@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import XCTest
+@testable import MirrorAct
+
+/// The remote API's server on a real port of the loopback interface: listening, access,
+/// connections and the limits. Opens no windows.
+final class RemoteHTTPTests: RemoteServerTestCase {
+    // MARK: Listening
+
+    @MainActor
+    func testListensOnBothLoopbackAddresses() async throws {
+        let (_, _, port) = try await startServer()
+        XCTAssertNotEqual(port, 0)
+        try await assertEqual(try await send("GET", "/v1", port: port).status, 200)
+        try await assertEqual(try await send("GET", "/v1", port: port, host: "[::1]").status, 200)
+    }
+
+    @MainActor
+    func testANewTokenTakesEffectWithoutClosingThePort() async throws {
+        let (server, _, port) = try await startServer()
+        server.start(.init(port: 0, token: "another-token"))
+        XCTAssertEqual(server.state, .listening(port: port))
+        try await assertEqual(try await send("GET", "/v1", port: port).status, 401)
+        try await assertEqual(try await send("GET", "/v1", port: port, token: "another-token").status, 200)
+    }
+
+    @MainActor
+    func testThePortCanBeTakenAgainRightAfterAStop() async throws {
+        let (server, _, port) = try await startServer()
+        // a connection the server closes itself, as after an idle time
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\nConnection: close\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 200)
+        try await connection.waitUntilClosed()
+
+        server.stop()
+        XCTAssertEqual(server.state, .stopped)
+        server.start(.init(port: port, token: Self.token))
+        try await assertEqual(try await waitUntilListening(server), port)
+        try await assertEqual(try await send("GET", "/v1", port: port).status, 200)
+    }
+
+    @MainActor
+    func testAPortInUseIsReportedAndCanBeTriedAgain() async throws {
+        let (first, _, port) = try await startServer()
+        let second = RemoteServer(toolbox: FakeToolbox())
+        addTeardownBlock { @MainActor in
+            second.stop()
+            await second.waitUntilStopped()
+        }
+        second.start(.init(port: port, token: "second"))
+        let state = try await waitForState(second) { $0 != .starting }
+        XCTAssertEqual(state, .failed(.portInUse(port)))
+        XCTAssertEqual(RemoteServer.Failure.portInUse(port).message, "Port \(port) is in use by another program.")
+        // the first goes on undisturbed
+        try await assertEqual(try await send("GET", "/v1", port: port).status, 200)
+
+        first.stop()
+        await first.waitUntilStopped()
+        second.start(.init(port: port, token: "second"))
+        try await assertEqual(try await waitUntilListening(second), port)
+        try await assertEqual(try await send("GET", "/v1", port: port, token: "second").status, 200)
+    }
+
+    @MainActor
+    func testAStoppedServerTakesNoConnections() async throws {
+        let (server, _, port) = try await startServer()
+        server.stop()
+        await server.waitUntilStopped()
+        do {
+            _ = try await send("GET", "/v1", port: port)
+            XCTFail("the port is still open")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cannotConnectToHost, "\(error)")
+        }
+    }
+
+    @MainActor
+    func testStoppingCancelsACallThatIsRunning() async throws {
+        let (server, toolbox, port) = try await startServer()
+        let gate = Gate()
+        toolbox.answer { _, _ in
+            try await gate.wait()
+            return .text("never")
+        }
+        let call = Task { try? await self.send("GET", "/v1/devices", port: port) }
+        let deadline = Date().addingTimeInterval(5)
+        while gate.counts.waiting == 0, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(gate.counts.waiting, 1)
+        server.stop()
+        await server.waitUntilStopped()
+        while gate.counts.cancelled == 0, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(gate.counts.cancelled, 1)
+        _ = await call.value
+    }
+
+    // MARK: Access
+
+    @MainActor
+    func testARequestWithoutTheTokenIsRefused() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let reply = try await send("GET", "/v1/devices", port: port, token: nil)
+        XCTAssertEqual(reply.status, 401)
+        XCTAssertEqual(reply.headers["www-authenticate"], "Bearer realm=\"MirrorAct\"")
+        XCTAssertEqual(reply.errorKind, "unauthorized")
+        XCTAssertTrue(toolbox.calls.isEmpty)
+    }
+
+    @MainActor
+    func testAWrongTokenIsRefused() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let reply = try await send("GET", "/v1/devices", port: port, token: "wrong")
+        XCTAssertEqual(reply.status, 401)
+        XCTAssertEqual(reply.headers["www-authenticate"], "Bearer realm=\"MirrorAct\", error=\"invalid_token\"")
+        // without the token, nobody learns which routes exist
+        try await assertEqual(try await send("GET", "/nothing", port: port, token: "wrong").status, 401)
+        try await assertEqual(try await send("POST", "/mcp", port: port, token: nil, body: Data("{}".utf8)).status, 401)
+        XCTAssertTrue(toolbox.calls.isEmpty)
+    }
+
+    @MainActor
+    func testAnotherSchemeIsRefused() async throws {
+        let (_, _, port) = try await startServer()
+        let reply = try await send("GET", "/v1", port: port, token: nil,
+                                   headers: ["Authorization": "Basic \(Data("a:\(Self.token)".utf8).base64EncodedString())"])
+        XCTAssertEqual(reply.status, 401)
+    }
+
+    @MainActor
+    func testWithoutATokenEveryRequestIsRefused() async throws {
+        let (_, _, port) = try await startServer(token: "")
+        try await assertEqual(try await send("GET", "/v1", port: port, token: "").status, 401)
+        try await assertEqual(try await send("GET", "/v1", port: port, token: nil).status, 401)
+    }
+
+    @MainActor
+    func testTenFailedLoginsBlockTheClientForAMinute() async throws {
+        let (_, _, port) = try await startServer()
+        for _ in 0..<10 {
+            try await assertEqual(try await send("GET", "/v1", port: port, token: "guess").status, 401)
+        }
+        let reply = try await send("GET", "/v1", port: port)
+        XCTAssertEqual(reply.status, 429)
+        XCTAssertEqual(reply.errorKind, "tooManyRequests")
+        let retryAfter = try XCTUnwrap(Int(reply.headers["retry-after"] ?? ""))
+        XCTAssertTrue((59...60).contains(retryAfter), "\(retryAfter)")
+        // the block is for that address: ::1 is another client
+        try await assertEqual(try await send("GET", "/v1", port: port, host: "[::1]").status, 200)
+    }
+
+    @MainActor
+    func testARequestFromAWebPageIsRefused() async throws {
+        let (_, toolbox, port) = try await startServer()
+        for _ in 0..<12 {
+            let reply = try await send("POST", "/v1/devices/current/tap", port: port,
+                                       headers: ["Origin": "http://evil.example", "Content-Type": "application/json"],
+                                       body: Data("{\"x\":1,\"y\":1}".utf8))
+            XCTAssertEqual(reply.status, 403)
+            XCTAssertEqual(reply.errorKind, "forbidden")
+        }
+        try await assertEqual(try await send("GET", "/mcp", port: port, headers: ["Origin": "http://localhost:3000"]).status, 403)
+        XCTAssertTrue(toolbox.calls.isEmpty)
+        // a page does not count as a failed login
+        try await assertEqual(try await send("GET", "/v1", port: port).status, 200)
+    }
+
+    @MainActor
+    func testAnAllowedOriginPasses() async throws {
+        let (_, _, port) = try await startServer(allowedOrigins: ["http://localhost:5173"])
+        try await assertEqual(try await send("GET", "/v1", port: port, headers: ["Origin": "http://localhost:5173"]).status, 200)
+        try await assertEqual(try await send("GET", "/v1", port: port, headers: ["Origin": "http://localhost:5174"]).status, 403)
+    }
+
+    // MARK: Paths
+
+    @MainActor
+    func testAnUnknownPathIs404() async throws {
+        let (_, toolbox, port) = try await startServer()
+        for path in ["/", "/v2", "/v1/nothing", "/v1/devices/a/b/c/d", "/mcp/x"] {
+            let reply = try await send("GET", path, port: port)
+            XCTAssertEqual(reply.status, 404, path)
+            XCTAssertEqual(reply.errorKind, "notFound", path)
+        }
+        XCTAssertTrue(toolbox.calls.isEmpty)
+    }
+
+    @MainActor
+    func testAWrongMethodIs405WithTheAllowedOnes() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let tap = try await send("GET", "/v1/devices/x/tap", port: port)
+        XCTAssertEqual(tap.status, 405)
+        XCTAssertEqual(tap.headers["allow"], "POST")
+        XCTAssertEqual(tap.errorKind, "methodNotAllowed")
+        let list = try await send("DELETE", "/v1/devices", port: port)
+        XCTAssertEqual(list.status, 405)
+        XCTAssertEqual(list.headers["allow"], "GET")
+        try await assertEqual(try await send("POST", "/v1", port: port).headers["allow"], "GET")
+        XCTAssertTrue(toolbox.calls.isEmpty)
+    }
+
+    // MARK: Connections
+
+    @MainActor
+    func testTwoRequestsShareOneConnection() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        let request = "GET /v1/devices HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n"
+        try await connection.send(request)
+        let first = try await connection.readResponse()
+        XCTAssertEqual(first.status, 200)
+        XCTAssertNil(first.headers["connection"])
+        XCTAssertEqual(first.headers["keep-alive"], "timeout=60")
+        try await connection.send(request)
+        try await assertEqual(try await connection.readResponse().status, 200)
+        // and two sent at once are answered in their order
+        try await connection.send(request + "GET /v1/nothing HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 200)
+        try await assertEqual(try await connection.readResponse().status, 404)
+        XCTAssertFalse(connection.closedByServer)
+        XCTAssertEqual(toolbox.calls.count, 3)
+    }
+
+    @MainActor
+    func testConnectionCloseIsHonoured() async throws {
+        let (_, _, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\nConnection: close\r\n\r\n")
+        let reply = try await connection.readResponse()
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(reply.headers["connection"], "close")
+        try await connection.waitUntilClosed()
+    }
+
+    @MainActor
+    func testAnHTTP10ClientGetsItsAnswerAndTheConnectionCloses() async throws {
+        let (_, _, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1 HTTP/1.0\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 200)
+        try await connection.waitUntilClosed()
+    }
+
+    @MainActor
+    func testAMalformedRequestIs400AndClosesTheConnection() async throws {
+        let (_, _, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("NOT HTTP AT ALL\r\n\r\n")
+        let reply = try await connection.readResponse()
+        XCTAssertEqual(reply.status, 400)
+        XCTAssertEqual(reply.errorKind, "badRequest")
+        XCTAssertEqual(reply.headers["connection"], "close")
+        try await connection.waitUntilClosed()
+    }
+
+    @MainActor
+    func testABodyOverTheLimitIs413() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("POST /v1/devices/x/type HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n"
+            + "Content-Type: application/json\r\nContent-Length: \(2 * 1024 * 1024)\r\n\r\n")
+        // the client goes on sending; the server reads it away and answers all the same
+        try await connection.send(Data(count: 256 * 1024))
+        let reply = try await connection.readResponse()
+        XCTAssertEqual(reply.status, 413)
+        XCTAssertEqual(reply.errorKind, "payloadTooLarge")
+        try await connection.waitUntilClosed()
+        XCTAssertTrue(toolbox.calls.isEmpty)
+    }
+
+    @MainActor
+    func testAHeadOverTheLimitIs431() async throws {
+        let (_, _, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\nX-Long: \(String(repeating: "a", count: 40 * 1024))\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 431)
+        try await connection.waitUntilClosed()
+    }
+
+    @MainActor
+    func testAChunkedBodyIs411() async throws {
+        let (_, _, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n"
+            + "Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 411)
+        try await connection.waitUntilClosed()
+    }
+
+    @MainActor
+    func testExpectContinueGetsAnInterimAnswer() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        let body = "{\"text\":\"hi\"}"
+        try await connection.send("POST /v1/devices/x/type HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n"
+            + "Content-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: \(body.utf8.count)\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 100)
+        try await connection.send(body)
+        try await assertEqual(try await connection.readResponse().status, 200)
+        XCTAssertEqual(toolbox.calls, [.init(name: "type_text", arguments: ["device": "x", "text": "hi"])])
+    }
+
+    @MainActor
+    func testAnIdleConnectionIsClosed() async throws {
+        var limits = RemoteHTTPServer.Limits()
+        limits.idleTimeout = 0.3
+        let (_, _, port) = try await startServer(limits: limits)
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 200)
+        try await connection.waitUntilClosed(timeout: 3)
+    }
+
+    @MainActor
+    func testARequestThatDoesNotArriveIs408() async throws {
+        var limits = RemoteHTTPServer.Limits()
+        limits.requestTimeout = 0.3
+        let (_, _, port) = try await startServer(limits: limits)
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\n")
+        let reply = try await connection.readResponse(timeout: 3)
+        XCTAssertEqual(reply.status, 408)
+        XCTAssertEqual(reply.errorKind, "requestTimeout")
+        try await connection.waitUntilClosed()
+    }
+
+    @MainActor
+    func testConnectionsOverTheLimitGet503() async throws {
+        var limits = RemoteHTTPServer.Limits()
+        limits.maxConnections = 2
+        let (_, _, port) = try await startServer(limits: limits)
+        var open: [RawHTTPConnection] = []
+        for _ in 0..<2 {
+            let connection = RawHTTPConnection(port: port)
+            try await connection.open()
+            try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+            try await assertEqual(try await connection.readResponse().status, 200)
+            open.append(connection)
+        }
+        let third = RawHTTPConnection(port: port)
+        try await third.open()
+        let reply = try await third.readResponse()
+        XCTAssertEqual(reply.status, 503)
+        XCTAssertEqual(reply.headers["retry-after"], "1")
+        try await third.waitUntilClosed()
+        third.close()
+
+        // once one closes, there is room again
+        open[0].close()
+        let deadline = Date().addingTimeInterval(5)
+        var status = 0
+        while status != 200, Date() < deadline {
+            let next = RawHTTPConnection(port: port)
+            try await next.open()
+            try? await next.send("GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+            status = (try? await next.readResponse().status) ?? 0
+            next.close()
+            if status != 200 { try await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        XCTAssertEqual(status, 200)
+    }
+}
