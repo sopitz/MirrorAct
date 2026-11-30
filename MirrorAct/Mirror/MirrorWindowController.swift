@@ -42,6 +42,8 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     var isPresenting: Bool { presentation != nil }
     private var hideTask: Task<Void, Never>?
     private(set) var actions: MirrorActions!
+    /// Shows an alert and waits for the answer; the tests take it instead
+    var presentAlert: (NSAlert) -> Void = { _ = $0.runModal() }
 
     init(session: MirrorSession) {
         self.session = session
@@ -479,7 +481,8 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
                                 width: rail.width, height: rail.height)
         if let screen = frameView.layoutModel?.screenRect {
             let rect = screen.offsetBy(dx: frameView.frame.minX, dy: frameView.frame.minY)
-            hudView.frame = CGRect(x: rect.minX, y: rect.maxY - 70, width: rect.width, height: 70)
+            // room for the badge of remote control and a notice of a few lines
+            hudView.frame = CGRect(x: rect.minX, y: rect.maxY - 130, width: rect.width, height: 130)
         }
         container.refreshTrackingArea()
         DispatchQueue.main.async { [weak self] in self?.window?.invalidateShadow() }
@@ -564,6 +567,8 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             NSSound.beep()
             return
         }
+        // from now on it is the user's control: a failure is shown as an alert again
+        session.controlStartedRemotely = false
         switch session.controlState {
         case .ready, .starting: control.stop()
         default: control.start()
@@ -601,13 +606,23 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             window.makeFirstResponder(frameView)
         }
         if case let .failed(message) = state {
+            if session.controlStartedRemotely {
+                // The remote API started it: a modal alert would hold the main thread, and with it
+                // every call of the API, until someone at the Mac answers it. The caller gets the
+                // message as the tool's error; the window says it for a while, without taking the
+                // keyboard from the user's app.
+                Log.error("\(session.deviceName) can't be controlled (started by the remote API): \(message)")
+                let line = message.split(whereSeparator: \.isNewline).joined(separator: " ")
+                session.showToast(String(localized: "\(session.deviceName) can’t be controlled: \(line)"), seconds: 8)
+                return
+            }
             // the alert is an ordinary window: above another app's full screen it would wait
             // unseen on a desktop, so the app comes to the front with it
             if window is MirrorPanel { NSApp.activate(ignoringOtherApps: true) }
             let alert = NSAlert()
             alert.messageText = String(localized: "\(session.deviceName) can’t be controlled")
             alert.informativeText = message
-            alert.runModal()
+            presentAlert(alert)
         }
     }
 

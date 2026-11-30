@@ -92,6 +92,10 @@ final class MirrorSession: ObservableObject, Identifiable {
     /// control state; nil = device can't be controlled
     @Published private(set) var controlState: ControlState?
     var isControlReady: Bool { controlState == .ready }
+    /// The remote API started the control (a tool needed it), and the user has not turned it on
+    /// or off since: the window shows a failure as a notice instead of an alert, which would hold
+    /// the app, and with it every call of the API, until someone at the Mac answers it
+    var controlStartedRemotely = false
 
     /// translates the text on the screen in place (see `ScreenTranslator`)
     let translator: ScreenTranslator

@@ -162,7 +162,10 @@ final class DeviceToolbox: RemoteToolbox {
         }
         switch control.state {
         case .ready: return control
-        case .off, .failed: control.start()
+        case .off, .failed:
+            // a failure shows in the window, not in an alert (MirrorWindowController)
+            session.controlStartedRemotely = true
+            control.start()
         case .starting: break
         }
         let deadline = Date().addingTimeInterval(controlStartLimit)

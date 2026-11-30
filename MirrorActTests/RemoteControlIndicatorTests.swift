@@ -93,6 +93,77 @@ final class RemoteControlIndicatorTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(controller.window).isVisible)
     }
 
+    // MARK: A failed start of the control
+
+    /// A window that takes its alerts instead of showing them, for a session whose control fails
+    /// to start with `message`
+    private func failingWindow(_ message: String) -> (MirrorWindowController, RemoteFakeControl, () -> [NSAlert]) {
+        let session = makeSession()
+        let control = RemoteFakeControl(state: .off)
+        control.onStart = { [weak control] in control?.state = .failed(message) }
+        session.control = control
+        let controller = MirrorWindowController(session: session)
+        var alerts: [NSAlert] = []
+        controller.presentAlert = { alerts.append($0) }
+        addTeardownBlock { @MainActor in controller.close() }
+        return (controller, control, { alerts })
+    }
+
+    /// The window learns of the control's state on the next pass of the main queue
+    private func settle() {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+
+    /// A start the remote API asked for fails with a notice in the window, never with an alert,
+    /// which would hold every call of the API until someone answers it
+    func testAFailedStartOfTheRemoteAPIIsANoticeNotAnAlert() throws {
+        let (controller, control, alerts) = failingWindow("The agent is not built yet.\nRun scripts/build-agent.sh.")
+        controller.session.controlStartedRemotely = true
+        control.start()
+        settle()
+        XCTAssertEqual(alerts().count, 0)
+        // on one line
+        let name = "iPhone", line = "The agent is not built yet. Run scripts/build-agent.sh."
+        XCTAssertEqual(controller.session.toast, String(localized: "\(name) can’t be controlled: \(line)"))
+        XCTAssertFalse(try XCTUnwrap(controller.window).isVisible)
+    }
+
+    /// A start by the user ("Control", ⌥⌘C) still says what is missing in an alert, also after the
+    /// remote API had started the control before
+    func testAFailedStartByTheUserIsStillAnAlert() {
+        let (controller, _, alerts) = failingWindow("Unlock the device and try again.")
+        controller.session.controlStartedRemotely = true
+        controller.toggleControl()
+        settle()
+        XCTAssertFalse(controller.session.controlStartedRemotely)
+        XCTAssertEqual(alerts().map(\.informativeText), ["Unlock the device and try again."])
+        XCTAssertNil(controller.session.toast)
+    }
+
+    /// The toolbox marks the start as its own before it starts the control
+    func testTheToolboxMarksTheStartAsRemote() async throws {
+        let (controller, control, alerts) = failingWindow("Turn on Developer Mode on the device.")
+        let session = controller.session
+        session.state = .live
+        let host = RemoteFakeHost()
+        host.sessions = [session]
+        let toolbox = DeviceToolbox(host: host)
+        do {
+            _ = try await toolbox.call("press_button", arguments: ["button": "home"])
+            XCTFail("the control did not start, so the button cannot have been pressed")
+        } catch let error as RemoteToolError {
+            XCTAssertEqual(error.kind, .notReady)
+            XCTAssertTrue(error.message.contains("Turn on Developer Mode on the device."), error.message)
+        }
+        XCTAssertEqual(control.starts, 1)
+        XCTAssertTrue(session.controlStartedRemotely)
+        // (a test that awaits lets the main queue run while it sleeps)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(alerts().count, 0)
+        let name = "iPhone", line = "Turn on Developer Mode on the device."
+        XCTAssertEqual(session.toast, String(localized: "\(name) can’t be controlled: \(line)"))
+    }
+
     // MARK: The Device menu
 
     /// The items of the menu bar named "Stop Remote Control", once SwiftUI has brought its menus

@@ -6901,6 +6901,22 @@
           }
         }
       }
+    },
+    "%@ can’t be controlled: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ lässt sich nicht bedienen: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ 无法控制：%@"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

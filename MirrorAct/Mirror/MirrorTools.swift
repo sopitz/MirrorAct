@@ -484,10 +484,14 @@ struct MirrorHUD: View {
             if let toast = session.toast {
                 Text(toast)
                     .font(.system(size: 12, weight: .medium))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(.regularMaterial))
+                    // a capsule on one line; a notice of several lines keeps its corners round
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.regularMaterial))
                     .environment(\.colorScheme, .dark)
+                    .padding(.horizontal, 10)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
