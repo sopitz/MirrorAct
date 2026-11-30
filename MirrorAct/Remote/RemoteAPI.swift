@@ -6,22 +6,28 @@ import Foundation
 /// toolbox and reports every call. Called from the server's queue and from several requests at
 /// once; what it keeps is behind a lock.
 ///
-/// The order of the checks: a client that failed to log in too often is refused first, so that
-/// it learns nothing more; then a request from a web page (Origin), which never counts as a
-/// failed login, since a page the user merely opened cannot help sending it; then the token.
+/// The order of the checks: a request from a web page or a browser (`Origin`, Fetch Metadata) is
+/// refused first and never counts as a failed login, since a page the user merely opened cannot
+/// help sending it; then the token, and a request with the right token always passes; a request
+/// without it is refused, with 429 once its address sent too many of them (`RemoteLoginThrottle`).
 /// Only then does the path matter, so that without the token nobody learns which routes exist.
 final class RemoteAPI: @unchecked Sendable {
     let version: String
     private let toolbox: RemoteToolbox
+    private let log: @Sendable (String) -> Void
     private let lock = NSLock()
     private var currentAccess: RemoteAccess
     private var throttle = RemoteLoginThrottle()
+    private var refusalLog = RemoteRefusalLog()
     private var reporter: (@Sendable (RemoteActivity) -> Void)?
 
-    init(toolbox: RemoteToolbox, access: RemoteAccess, version: String) {
+    /// `log` gets the lines about refused requests (the tests read them)
+    init(toolbox: RemoteToolbox, access: RemoteAccess, version: String,
+         log: @escaping @Sendable (String) -> Void = { Log.info($0) }) {
         self.toolbox = toolbox
         currentAccess = access
         self.version = version
+        self.log = log
     }
 
     /// Takes effect with the next request; connections that are open stay open
@@ -60,37 +66,78 @@ final class RemoteAPI: @unchecked Sendable {
     }
 
     /// The answer to a request that may not go on, nil for one that may. Never logs the token
-    /// or the Authorization header, only that it was missing or wrong.
+    /// or the Authorization header, only that it was missing or wrong. Every refusal closes the
+    /// connection, so that a client without the token holds none for long, and the lines about
+    /// refusals are limited (`RemoteRefusalLog`): anyone who reaches the port can cause them.
     private func refusal(of request: RemoteHTTPRequest, client: String) -> RemoteHTTPResponse? {
         let now = ProcessInfo.processInfo.systemUptime
         let access = access
-        if let wait = locked({ throttle.wait(for: client, now: now) }) {
-            return .error(429, kind: "tooManyRequests",
-                          "Too many requests without the right token; try again in \(Int(wait.rounded(.up))) seconds.",
-                          headers: [("Retry-After", "\(Int(wait.rounded(.up)))")])
-        }
-        if let origin = request.header("Origin"), !access.allows(origin: origin) {
-            Log.info("Remote API: refused \(request.method) \(request.path) from \(client), sent by a web page (Origin \(origin))")
+        let what = "\(Self.clipped(request.method, limit: 20)) \(Self.clipped(request.path))"
+        if let origin = request.header("Origin") {
+            if !access.allows(origin: origin) {
+                note("webPage", client: client, now: now) {
+                    "Remote API: refused \(what) from \(client), sent by a web page (Origin \(Self.clipped(origin)))"
+                }
+                return .error(403, kind: "forbidden",
+                              "Requests from web pages are refused (Origin \(Self.clipped(origin))). Call the API from a program, a script or an MCP client, which send no Origin header.",
+                              closesConnection: true)
+            }
+        } else if RemoteAccess.isFromBrowser(fetchSite: request.header("Sec-Fetch-Site"),
+                                             fetchMode: request.header("Sec-Fetch-Mode")) {
+            note("browser", client: client, now: now) {
+                "Remote API: refused \(what) from \(client), sent by a browser (Sec-Fetch-Site \(Self.clipped(request.header("Sec-Fetch-Site") ?? "-", limit: 20)))"
+            }
             return .error(403, kind: "forbidden",
-                          "Requests from web pages are refused (Origin \(origin)). Call the API from a program, a script or an MCP client, which send no Origin header.")
+                          "Requests from web browsers are refused. Call the API from a program, a script or an MCP client.",
+                          closesConnection: true)
         }
         let headers = request.headerValues("Authorization")
         let offered = headers.count == 1 ? RemoteAccess.bearerToken(in: headers[0]) : nil
-        if access.accepts(offered) {
-            locked { throttle.recordSuccess(of: client) }
-            return nil
+        // the right token passes, whatever others at the same address did
+        if access.accepts(offered) { return nil }
+        if let wait = locked({ throttle.wait(for: client, now: now) }) {
+            let seconds = Int(wait.rounded(.up))
+            note("blocked", client: client, now: now) {
+                "Remote API: refused \(what) from \(client): blocked after too many requests without the right token"
+            }
+            return .error(429, kind: "tooManyRequests",
+                          "Too many requests without the right token; try again in \(seconds) seconds.",
+                          headers: [("Retry-After", "\(seconds)")], closesConnection: true)
         }
         let blocked = locked { throttle.recordFailure(of: client, now: now) }
         let reason = access.token.isEmpty ? "no token is set" : offered == nil ? "no token" : "wrong token"
-        Log.info("Remote API: refused \(request.method) \(request.path) from \(client): \(reason)")
+        note("unauthorized", client: client, now: now) {
+            "Remote API: refused \(what) from \(client): \(reason)"
+        }
         if blocked {
             let throttle = locked { self.throttle }
-            Log.info("Remote API: refusing \(client) for \(Int(throttle.blockDuration)) s after \(throttle.maxFailures) requests without the right token")
+            note("block", client: client, now: now) {
+                "Remote API: refusing requests without the right token from \(client) for \(Int(throttle.blockDuration)) s after \(throttle.maxFailures) of them"
+            }
         }
         return .error(401, kind: "unauthorized",
                       "Send the token from MirrorAct's settings as \"Authorization: Bearer <token>\".",
                       headers: [("WWW-Authenticate", offered == nil ? "Bearer realm=\"MirrorAct\""
-                                    : "Bearer realm=\"MirrorAct\", error=\"invalid_token\"")])
+                                    : "Bearer realm=\"MirrorAct\", error=\"invalid_token\"")],
+                      closesConnection: true)
+    }
+
+    /// Logs a refusal of this kind from this client, unless the log has had enough of them
+    private func note(_ kind: String, client: String, now: TimeInterval, _ text: () -> String) {
+        if let line = locked({ refusalLog.line(for: "\(client) \(kind)", now: now, text) }) {
+            log(line)
+        }
+    }
+
+    /// For the log and the answers: at most `limit` characters, control characters as "?". A
+    /// path or an Origin can take up most of a request's head, 32 KiB.
+    static func clipped(_ text: String, limit: Int = 200) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars.prefix(limit) {
+            scalars.append(scalar.value < 0x20 || scalar.value == 0x7F ? "?" : scalar)
+        }
+        let start = String(scalars)
+        return text.unicodeScalars.dropFirst(limit).isEmpty ? start : start + "…"
     }
 
     /// Runs a tool and reports it, whether it worked or not

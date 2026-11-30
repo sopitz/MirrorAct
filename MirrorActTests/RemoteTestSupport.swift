@@ -196,10 +196,11 @@ final class RawHTTPConnection: @unchecked Sendable {
         connection.cancel()
     }
 
-    /// The next answer: status line, headers and a Content-Length body
-    func readResponse(timeout: TimeInterval = 5) async throws -> HTTPReply {
+    /// The next answer: status line, headers and a Content-Length body. `bodyless`: the answer
+    /// to HEAD, whose Content-Length names a body that is not sent.
+    func readResponse(timeout: TimeInterval = 5, bodyless: Bool = false) async throws -> HTTPReply {
         while true {
-            if let reply = takeResponse() { return reply }
+            if let reply = takeResponse(bodyless: bodyless) { return reply }
             if closedByServer { throw RemoteTestError.closed }
             try await receive(timeout: timeout)
         }
@@ -227,7 +228,10 @@ final class RawHTTPConnection: @unchecked Sendable {
         if ended { closedByServer = true }
     }
 
-    private func takeResponse() -> HTTPReply? {
+    /// Bytes received and not yet read as an answer
+    var unreadByteCount: Int { buffer.count }
+
+    private func takeResponse(bodyless: Bool) -> HTTPReply? {
         guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else { return nil }
         let head = String(decoding: buffer[buffer.startIndex..<end.lowerBound], as: UTF8.self)
         var lines = head.components(separatedBy: "\r\n")
@@ -238,7 +242,7 @@ final class RawHTTPConnection: @unchecked Sendable {
             guard let colon = line.firstIndex(of: ":") else { continue }
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        let length = Int(headers["content-length"] ?? "0") ?? 0
+        let length = bodyless ? 0 : Int(headers["content-length"] ?? "0") ?? 0
         let bodyStart = end.upperBound
         guard buffer.endIndex - bodyStart >= length else { return nil }
         let body = Data(buffer[bodyStart..<(bodyStart + length)])

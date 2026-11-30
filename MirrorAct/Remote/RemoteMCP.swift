@@ -9,7 +9,9 @@ import Foundation
 /// Mcp-Session-Id). `initialize` is answered all the same, so that clients find what they look
 /// for, but nothing depends on it having been sent. Notifications and responses from the client
 /// are taken with 202 and no body. A JSON array of messages (a batch, which revision 2025-03-26
-/// had and later ones dropped) is answered with an array.
+/// had and later ones dropped) is answered with an array; it holds at most `maxBatchSize`
+/// messages, run one after the other, and once the client has closed the connection the rest
+/// are not run.
 ///
 /// A tool that fails answers with a result marked `isError` and the error's message as text,
 /// so that the model reads what went wrong and can try otherwise; JSON-RPC errors are only for
@@ -26,6 +28,10 @@ enum RemoteMCP {
     static let invalidRequest = -32600
     static let methodNotFound = -32601
     static let invalidParams = -32602
+
+    /// Most messages in a batch: each may be a tool call, and a client can stop a batch only by
+    /// closing the connection
+    static let maxBatchSize = 32
 
     static func respond(to request: RemoteHTTPRequest, version: String,
                         run: RemoteToolRunner) async -> RemoteHTTPResponse {
@@ -48,9 +54,16 @@ enum RemoteMCP {
             guard !messages.isEmpty else {
                 return .json(failure(id: nil, code: invalidRequest, "Invalid request: the batch is empty."), status: 400)
             }
+            guard messages.count <= maxBatchSize else {
+                return .json(failure(id: nil, code: invalidRequest,
+                                     "Invalid request: a batch holds at most \(maxBatchSize) messages; send the rest in another request."),
+                             status: 400)
+            }
             // one after the other, in their order: "tap" and then "screenshot" must not overlap
             var answers: [JSONValue] = []
             for message in messages {
+                // the client has gone (or the server stops): the rest would act for nobody
+                if Task.isCancelled { break }
                 if let answer = await handle(message, version: version, run: run).answer {
                     answers.append(answer)
                 }
@@ -84,8 +97,8 @@ enum RemoteMCP {
         }
         guard let id else {
             // A notification (notifications/initialized, notifications/cancelled, …): none
-            // needs anything. A call that a client cancels runs to its end; its answer goes
-            // nowhere.
+            // needs anything. A call that a client cancels this way runs to its end, and its
+            // answer goes nowhere; closing the connection stops it.
             return (nil, false)
         }
         guard let requestID = validID(id) else {
@@ -196,7 +209,10 @@ enum RemoteMCP {
 
     // MARK: JSON-RPC
 
-    /// The id of a request as it may be echoed: a string or a number; nil otherwise
+    /// The id of a request as it may be echoed: a string or a number; nil otherwise. A number is
+    /// kept as a Double, like every number of `JSONValue`, so an integer id beyond 2^53 comes
+    /// back rounded. Clients count their ids up from 0 or 1, and one in JavaScript cannot even
+    /// write such an id exactly.
     static func validID(_ id: JSONValue?) -> JSONValue? {
         switch id {
         case .string?, .number?: return id

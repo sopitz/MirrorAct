@@ -10,13 +10,27 @@ import Network
 /// that sends its next request early (pipelining) gets its answers in order. Requests on
 /// different connections run at the same time.
 ///
-/// Limits, because the server may listen on the local network: at most `maxConnections` at once
-/// (the next one gets 503), a request must arrive within `requestTimeout` of its first byte
-/// (408; a client that sends a byte now and then cannot hold a connection for ever), and a
-/// connection without a request is closed after `idleTimeout`.
+/// Limits, because the server may listen on the local network and anyone who reaches the port can
+/// connect, token or not:
+/// - at most `maxConnections` at once, and at most `maxConnectionsPerAddress` from one other
+///   computer; a connection beyond is dropped at once, without an answer;
+/// - the first request must arrive completely within `firstRequestTimeout` of the connection.
+///   Every refusal (no token, a wrong one, a web page) closes the connection, so this is all a
+///   client without the token can hold one for;
+/// - every later request must arrive within `requestTimeout` of its first byte (408; a client
+///   that sends a byte now and then cannot hold a connection for ever), and a connection without
+///   a request is closed after `idleTimeout`.
+///
+/// While the handler works on a request, the server goes on reading: a client that closes the
+/// connection then has given up waiting (an HTTP client that times out does that), and its call is
+/// cancelled.
 final class RemoteHTTPServer: @unchecked Sendable {
     struct Limits: Sendable {
         var maxConnections = 32
+        /// for clients other than this Mac (127.0.0.1, ::1): programs on this Mac and whatever a
+        /// tunnel forwards all come from there, and one of them must not starve the others
+        var maxConnectionsPerAddress = 8
+        var firstRequestTimeout: TimeInterval = 10
         var idleTimeout: TimeInterval = 60
         var requestTimeout: TimeInterval = 30
         var maxHeaderBytes = 32 * 1024
@@ -48,6 +62,8 @@ final class RemoteHTTPServer: @unchecked Sendable {
     /// listeners cancelled whose port is not free yet, and what waits for them
     private var closingListeners = 0
     private var whenListenersClosed: [() -> Void] = []
+    /// keeps the lines about dropped connections few
+    private var dropLog = RemoteRefusalLog()
 
     init(limits: Limits = Limits(), handler: @escaping Handler) {
         self.limits = limits
@@ -64,6 +80,7 @@ final class RemoteHTTPServer: @unchecked Sendable {
     /// and ::1) or of every interface. `onEvent` says once whether that worked, on the server's
     /// queue, and later reports a listener that fails.
     func start(port: UInt16, loopbackOnly: Bool, onEvent: @escaping @Sendable (Event) -> Void) {
+        _ = Self.raisedFileLimit
         queue.async { [self] in
             guard !stopped, listeners.isEmpty else { return }
             self.onEvent = onEvent
@@ -141,6 +158,29 @@ final class RemoteHTTPServer: @unchecked Sendable {
         }
         connection.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 1) { settle(false) }
+    }
+
+    /// Every connection holds a file descriptor, and an app opened from the Finder may have only
+    /// 256 of them: connections that arrive faster than they are dropped would leave none for the
+    /// mirroring itself (adb, usbmuxd, AirPlay, recordings). So the soft limit is raised once, as
+    /// far as the hard limit allows, but not beyond FD_SETSIZE (1024): the AirPlay receiver
+    /// (UxPlay) waits on its sockets with select(), which cannot take a descriptor of 1024 or
+    /// more. The limit in effect afterwards; nil if it cannot be read.
+    static let raisedFileLimit: rlim_t? = raiseFileLimit()
+
+    /// Raises the soft limit of open files to `wanted`, or as far as the hard limit allows; a
+    /// higher one stays. The limit in effect afterwards; nil if it cannot be read.
+    @discardableResult
+    static func raiseFileLimit(to wanted: rlim_t = 1024) -> rlim_t? {
+        var limit = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &limit) == 0 else { return nil }
+        let target = min(wanted, limit.rlim_max)
+        guard limit.rlim_cur < target else { return limit.rlim_cur }
+        let before = limit.rlim_cur
+        limit.rlim_cur = target
+        guard setrlimit(RLIMIT_NOFILE, &limit) == 0 else { return before }
+        Log.info("Remote API: raised the limit of open files from \(before) to \(target)")
+        return target
     }
 
     /// Stops listening and closes every connection; requests still running are cancelled. Waits
@@ -266,15 +306,36 @@ final class RemoteHTTPServer: @unchecked Sendable {
             nwConnection.cancel()
             return
         }
-        let connection = Connection(nwConnection, server: self)
-        connections[ObjectIdentifier(connection)] = connection
-        if connections.count > limits.maxConnections {
-            connection.refuse(.error(503, kind: "unavailable",
-                                     "Too many connections at once; try again in a moment.",
-                                     headers: [("Retry-After", "1")], closesConnection: true))
-        } else {
-            connection.start()
+        let client = Connection.address(of: nwConnection.endpoint)
+        guard Self.admits(client, open: connections.values.map(\.client), limits: limits) else {
+            // Dropped without an answer: an answer would keep the connection, and its file
+            // descriptor, until it is out, and a flood of connections would hold one each
+            nwConnection.cancel()
+            let now = ProcessInfo.processInfo.systemUptime
+            if let line = dropLog.line(for: client, now: now, {
+                "Remote API: dropped a connection from \(client): too many connections at once"
+            }) {
+                Log.info(line)
+            }
+            return
         }
+        let connection = Connection(nwConnection, client: client, server: self)
+        connections[ObjectIdentifier(connection)] = connection
+        connection.start()
+    }
+
+    /// Whether a new connection from `client` is served, next to those open (`open` names their
+    /// clients): at most `maxConnections` in all, and `maxConnectionsPerAddress` from one address
+    /// unless it is this Mac's own
+    static func admits(_ client: String, open: [String], limits: Limits) -> Bool {
+        guard open.count < limits.maxConnections else { return false }
+        if isLoopback(client) { return true }
+        return open.lazy.filter { $0 == client }.count < limits.maxConnectionsPerAddress
+    }
+
+    /// 127.0.0.1 (or another address of 127.0.0.0/8) or ::1, as `Connection.address` names them
+    static func isLoopback(_ address: String) -> Bool {
+        address == "::1" || address.hasPrefix("127.")
     }
 
     fileprivate func ended(_ connection: Connection) {
@@ -316,15 +377,19 @@ final class RemoteHTTPServer: @unchecked Sendable {
         private var phase = Phase.idle
         private var timer: DispatchSourceTimer?
         private var task: Task<Void, Never>?
-        /// the client has closed its side; what it sent is still answered
+        /// the client closed its side before its request was taken; what it sent is still answered
         private var peerClosed = false
+        /// a receive is pending; there is never more than one
+        private var receiving = false
+        /// a request has been taken; until then `firstRequestTimeout` runs from the start
+        private var servedOne = false
 
-        init(_ connection: NWConnection, server: RemoteHTTPServer) {
+        init(_ connection: NWConnection, client: String, server: RemoteHTTPServer) {
             self.connection = connection
+            self.client = client
             self.server = server
             limits = server.limits
             queue = server.queueForConnections
-            client = Self.address(of: connection.endpoint)
             parser = RemoteHTTPParser(maxHeaderBytes: limits.maxHeaderBytes, maxBodyBytes: limits.maxBodyBytes)
         }
 
@@ -352,7 +417,8 @@ final class RemoteHTTPServer: @unchecked Sendable {
                 guard let self else { return }
                 switch state {
                 case .ready:
-                    self.arm(self.limits.idleTimeout)
+                    // for the whole first request, however it trickles in
+                    self.arm(self.limits.firstRequestTimeout)
                     self.receive()
                 case .failed, .cancelled:
                     self.close()
@@ -363,35 +429,29 @@ final class RemoteHTTPServer: @unchecked Sendable {
             connection.start(queue: queue)
         }
 
-        /// Answers at once and closes: a connection over the limit
-        func refuse(_ response: RemoteHTTPResponse) {
-            connection.stateUpdateHandler = { [weak self] state in
+        private func receive() {
+            guard phase != .closed, !receiving else { return }
+            receiving = true
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
                 guard let self else { return }
-                switch state {
-                case .ready:
-                    self.send(response, keepAlive: false)
-                case .failed, .cancelled:
-                    self.close()
-                default:
+                self.receiving = false
+                guard self.phase != .closed else { return }
+                let ended = isComplete || error != nil
+                switch self.phase {
+                case .closing:
+                    return self.lingered(complete: ended)
+                case .processing:
+                    return self.receivedWhileProcessing(data, ended: ended)
+                case .idle, .reading, .closed:
                     break
                 }
-            }
-            connection.start(queue: queue)
-        }
-
-        private func receive() {
-            guard phase != .closed else { return }
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
-                guard let self, self.phase != .closed else { return }
                 if let data, !data.isEmpty {
-                    if self.phase == .closing { return self.lingered(complete: isComplete || error != nil) }
                     self.parser.append(data)
                     if self.phase == .idle {
                         self.phase = .reading
-                        self.arm(self.limits.requestTimeout)
+                        // the first request keeps the time it got when the connection opened
+                        if self.servedOne { self.arm(self.limits.requestTimeout) }
                     }
-                } else if self.phase == .closing {
-                    return self.lingered(complete: isComplete || error != nil)
                 }
                 if error != nil {
                     self.close()
@@ -402,16 +462,34 @@ final class RemoteHTTPServer: @unchecked Sendable {
             }
         }
 
+        /// What arrives while the handler works: a request sent early waits its turn. The end of
+        /// the stream means the client has given up on its answer, and the call is cancelled.
+        private func receivedWhileProcessing(_ data: Data?, ended: Bool) {
+            if let data, !data.isEmpty { parser.append(data) }
+            if ended {
+                close()
+                return
+            }
+            // a client that keeps sending while it waits is read on only after the answer
+            if parser.bufferedByteCount < limits.maxHeaderBytes + limits.maxBodyBytes { receive() }
+        }
+
         /// Takes the next request from what has arrived, or reads more
         private func advance() {
             switch parser.next() {
             case let .request(request):
                 phase = .processing
+                servedOne = true
                 disarm()
                 task = server?.run(request, client: client) { [weak self] response in
                     self?.answer(request, with: response)
                 }
-                if task == nil { close() }
+                if task == nil {
+                    close()
+                } else if !peerClosed {
+                    // to notice a client that leaves before its answer
+                    receive()
+                }
             case let .needMore(sendContinue):
                 if peerClosed {
                     // the client is gone before its request was complete
@@ -439,13 +517,14 @@ final class RemoteHTTPServer: @unchecked Sendable {
             guard phase == .processing else { return }
             task = nil
             let keepAlive = request.keepAlive && !response.closesConnection && !peerClosed
-            send(response, keepAlive: keepAlive)
+            send(response, keepAlive: keepAlive, includeBody: request.method != "HEAD")
         }
 
-        private func send(_ response: RemoteHTTPResponse, keepAlive: Bool) {
+        private func send(_ response: RemoteHTTPResponse, keepAlive: Bool, includeBody: Bool = true) {
             guard phase != .closed, phase != .closing else { return }
             let bytes = response.serialized(keepAlive: keepAlive,
-                                            keepAliveTimeout: keepAlive ? limits.idleTimeout : nil)
+                                            keepAliveTimeout: keepAlive ? limits.idleTimeout : nil,
+                                            includeBody: includeBody)
             if keepAlive {
                 connection.send(content: bytes, completion: .contentProcessed { [weak self] error in
                     guard let self, self.phase != .closed else { return }
@@ -501,8 +580,9 @@ final class RemoteHTTPServer: @unchecked Sendable {
         private func timedOut() {
             switch phase {
             case .reading:
+                let seconds = servedOne ? limits.requestTimeout : limits.firstRequestTimeout
                 send(.error(408, kind: "requestTimeout",
-                            "The request did not arrive completely within \(Int(limits.requestTimeout)) seconds.",
+                            "The request did not arrive completely within \(Int(seconds)) seconds.",
                             closesConnection: true), keepAlive: false)
             case .idle, .closing:
                 close()

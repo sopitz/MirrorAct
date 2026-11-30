@@ -96,6 +96,35 @@ final class RemoteHTTPParserTests: XCTestCase {
 
     func testEmptyLinesBeforeARequestAreSkipped() throws {
         XCTAssertEqual(try request("\r\n\r\nGET /a HTTP/1.1\r\nHost: x\r\n\r\n").path, "/a")
+        // two before every request, not two in all
+        var parser = RemoteHTTPParser()
+        parser.append(Data("\r\nGET /a HTTP/1.1\r\nHost: x\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n".utf8))
+        guard case let .request(first) = parser.next(), case let .request(second) = parser.next() else {
+            return XCTFail("two requests expected")
+        }
+        XCTAssertEqual([first.path, second.path], ["/a", "/b"])
+    }
+
+    func testMoreThanTwoEmptyLinesAre400() {
+        XCTAssertEqual(failureStatus("\r\n\r\n\r\nGET /a HTTP/1.1\r\nHost: x\r\n\r\n"), 400)
+        // also when they come one at a time
+        var parser = RemoteHTTPParser()
+        for _ in 0..<2 {
+            parser.append(Data("\r\n".utf8))
+            guard case .needMore = parser.next() else { return XCTFail("two empty lines are taken") }
+        }
+        parser.append(Data("\r\n".utf8))
+        guard case let .failure(failure) = parser.next() else { return XCTFail("the third is refused") }
+        XCTAssertEqual(failure.status, 400)
+    }
+
+    func testAStreamOfEmptyLinesIsRefusedAtOnce() {
+        var parser = RemoteHTTPParser()
+        parser.append(Data(String(repeating: "\r\n", count: 512 * 1024).utf8))
+        let started = Date()
+        guard case let .failure(failure) = parser.next() else { return XCTFail("refused") }
+        XCTAssertEqual(failure.status, 400)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5)
     }
 
     func testMalformedRequestsAreRefusedWith400() {
@@ -126,9 +155,109 @@ final class RemoteHTTPParserTests: XCTestCase {
         XCTAssertNil(failureStatus("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\na"))
     }
 
-    func testTransferCodingsAreRefused() {
-        XCTAssertEqual(failureStatus("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"), 411)
-        XCTAssertEqual(failureStatus("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n"), 501)
+    // MARK: Chunked bodies
+
+    private let chunkedHead = "POST /mcp HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+    func testAChunkedBodyIsDecoded() throws {
+        var parser = RemoteHTTPParser()
+        // sizes in either case, an extension ignored, a trailer field dropped, then the next request
+        parser.append(Data((chunkedHead + "5\r\nhello\r\nA;name=\"value\"\r\n, world!!!\r\n0\r\nX-Checksum: 1\r\n\r\n"
+            + "GET /next HTTP/1.1\r\nHost: x\r\n\r\n").utf8))
+        guard case let .request(request) = parser.next(), case let .request(next) = parser.next() else {
+            return XCTFail("two requests expected")
+        }
+        XCTAssertEqual(String(decoding: request.body, as: UTF8.self), "hello, world!!!")
+        XCTAssertEqual(next.path, "/next")
+        XCTAssertTrue(parser.isIdle)
+        XCTAssertEqual(try self.request(chunkedHead + "0\r\n\r\n").body, Data())
+        XCTAssertEqual(try self.request(chunkedHead.replacingOccurrences(of: "chunked", with: "Chunked") + "1\r\na\r\n0\r\n\r\n").body,
+                       Data("a".utf8))
+    }
+
+    func testAChunkedBodyThatArrivesByteByByteIsReadOnceComplete() {
+        let text = chunkedHead + "3;x=1\r\nabc\r\n10\r\n0123456789abcdef\r\n0\r\nA: b\r\n\r\n"
+        var parser = RemoteHTTPParser()
+        for (index, byte) in text.utf8.enumerated() {
+            parser.append(Data([byte]))
+            let step = parser.next()
+            if index < text.utf8.count - 1 {
+                guard case .needMore = step else { return XCTFail("step \(index): \(step)") }
+            } else {
+                guard case let .request(request) = step else { return XCTFail("last step: \(step)") }
+                XCTAssertEqual(request.body, Data("abc0123456789abcdef".utf8))
+            }
+        }
+        XCTAssertTrue(parser.isIdle)
+    }
+
+    func testExpectContinueIsSignalledForAChunkedBody() {
+        var parser = RemoteHTTPParser()
+        parser.append(Data((chunkedHead.replacingOccurrences(of: "\r\n\r\n", with: "\r\nExpect: 100-continue\r\n\r\n")).utf8))
+        guard case .needMore(sendContinue: true) = parser.next() else { return XCTFail("100 Continue expected") }
+        parser.append(Data("2\r\n{}\r\n".utf8))
+        guard case .needMore(sendContinue: false) = parser.next() else { return XCTFail("only once") }
+        parser.append(Data("0\r\n\r\n".utf8))
+        guard case .request = parser.next() else { return XCTFail("request expected") }
+    }
+
+    func testTransferCodingsOtherThanChunkedOnceAreRefused() {
+        let heads = [
+            "Transfer-Encoding: gzip": 501,
+            "Transfer-Encoding: gzip, chunked": 501,
+            "Transfer-Encoding: chunked, identity": 501,
+            "Transfer-Encoding: chunked;q=1": 501,
+            "Transfer-Encoding: chunked, chunked": 400,
+            "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked": 400,
+            "Transfer-Encoding: chunked,": 400,
+            "Transfer-Encoding: ": 400,
+            // both ways of giving a body's length: smuggling
+            "Transfer-Encoding: chunked\r\nContent-Length: 5": 400,
+            "Content-Length: 5\r\nTransfer-Encoding: chunked": 400,
+        ]
+        for (headers, status) in heads {
+            XCTAssertEqual(failureStatus("POST / HTTP/1.1\r\nHost: x\r\n\(headers)\r\n\r\n0\r\n\r\n"), status, headers)
+        }
+        XCTAssertEqual(failureStatus("POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"), 400)
+    }
+
+    func testMalformedChunksAreRefused() {
+        let bodies = [
+            "0x5\r\nhello\r\n0\r\n\r\n",
+            " 5\r\nhello\r\n0\r\n\r\n",
+            "+5\r\nhello\r\n0\r\n\r\n",
+            "-5\r\nhello\r\n0\r\n\r\n",
+            "5 \r\nhello\r\n0\r\n\r\n",
+            "5 x\r\nhello\r\n0\r\n\r\n",
+            "g\r\nhello\r\n0\r\n\r\n",
+            "\r\nhello\r\n0\r\n\r\n",
+            "0000000000000005\r\nhello\r\n0\r\n\r\n",
+            "5\nhello\r\n0\r\n\r\n",
+            "5\rhello\r\n0\r\n\r\n",
+            "5;a\u{1}b\r\nhello\r\n0\r\n\r\n",
+            "5\r\nhelloXY0\r\n\r\n",
+            "5\r\nhello\n0\r\n\r\n",
+            "3\r\nhello\r\n0\r\n\r\n",
+            "5\r\nhello\r\n0\r\nNoColon\r\n\r\n",
+            "5\r\nhello\r\n0\r\n folded: x\r\n\r\n",
+            "5\r\nhello\r\n0\r\nBad Name: x\r\n\r\n",
+            "5\r\nhello\r\n0\r\nA: b\nC: d\r\n\r\n",
+        ]
+        for body in bodies {
+            XCTAssertEqual(failureStatus(chunkedHead + body), 400, body.debugDescription)
+        }
+    }
+
+    func testAChunkedBodyOverTheLimitIs413() {
+        XCTAssertEqual(failureStatus(chunkedHead + "B\r\n", maxBodyBytes: 10), 413)
+        XCTAssertEqual(failureStatus(chunkedHead + "6\r\nabcdef\r\n5\r\n", maxBodyBytes: 10), 413)
+        XCTAssertNil(failureStatus(chunkedHead + "6\r\nabcdef\r\n4\r\nabcd\r\n0\r\n\r\n", maxBodyBytes: 10))
+        // nor may the framing take much more room than the body: endless tiny chunks with long extensions
+        let padded = (0..<10).map { _ in "1;\(String(repeating: "x", count: 500))\r\na\r\n" }.joined()
+        XCTAssertEqual(failureStatus(chunkedHead + padded, maxHeaderBytes: 1000, maxBodyBytes: 100), 413)
+        // long size lines and trailers
+        XCTAssertEqual(failureStatus(chunkedHead + "1;\(String(repeating: "x", count: 2000))\r\n"), 400)
+        XCTAssertEqual(failureStatus(chunkedHead + "0\r\nX-A: \(String(repeating: "x", count: 5000))\r\n\r\n"), 431)
     }
 
     func testOtherHTTPVersionsAre505() {
@@ -183,6 +312,15 @@ final class RemoteHTTPParserTests: XCTestCase {
         let closing = String(decoding: response.serialized(keepAlive: false), as: UTF8.self)
         XCTAssertTrue(closing.contains("\r\nConnection: close\r\n"))
         XCTAssertFalse(closing.contains("Keep-Alive"))
+    }
+
+    func testTheAnswerToHEADHasNoBody() {
+        let response = RemoteHTTPResponse.json(["a": 1], status: 405)
+        let head = String(decoding: response.serialized(keepAlive: true, includeBody: false), as: UTF8.self)
+        XCTAssertTrue(head.hasPrefix("HTTP/1.1 405 Method Not Allowed\r\n"), head)
+        // the length of the body that a GET would have got
+        XCTAssertTrue(head.contains("\r\nContent-Length: 7\r\n"))
+        XCTAssertTrue(head.hasSuffix("\r\n\r\n"), head)
     }
 
     func testErrorsHaveOneForm() throws {
