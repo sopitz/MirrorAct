@@ -357,7 +357,8 @@ für Claude Code und «Beispiel kopieren» einen ersten curl-Aufruf, beide mit d
 
 **Wer das Token hat, kann jedes gespiegelte Gerät bedienen**: tippen, schreiben, den Bildschirm
 lesen und aufnehmen. Das Token geheim halten und ein neues erstellen, falls es nach aussen gelangt
-ist. Ausschalten oder Gerät → Fernsteuerung beenden schliesst den Port sofort.
+ist. Ausschalten oder Gerät → Fernsteuerung beenden schliesst den Port sofort, und noch wartende Eingaben
+werden nicht mehr ausgeführt.
 
 **Nur dieser Mac oder das Netzwerk.** Standardmässig können sich nur Programme auf diesem Mac
 verbinden (127.0.0.1 und ::1). Mit «Für andere Geräte im Netzwerk erreichbar» empfängt MirrorAct
@@ -449,7 +450,7 @@ Konfiguration des Clients. Ein Client, der nur lokale Programme startet (stdio),
   braucht, auch wenn «Bedienung beim Verbinden starten» aus ist; der erste Start kann bis zu einer
   Minute dauern. Schlägt er fehl, antwortet der Aufruf mit dem Grund, und das Spiegelfenster zeigt
   ihn als Hinweis, nicht als Dialog. `open_device` öffnet ein iPhone oder iPad am Kabel, sobald
-  MirrorAct Zugriff auf die Kamera hat (das Gerät einmal selbst öffnen); über AirPlay die
+  MirrorAct Zugriff auf Kamera und Mikrofon hat (das Gerät einmal selbst öffnen und beides erlauben); über AirPlay die
   Bildschirmsynchronisierung auf dem Gerät starten.
 - **Android:** `type_text` schreibt reinen ASCII-Text direkt; anderen Text (Umlaute, Emoji, andere
   Schriften) über die Zwischenablage des Telefons, die er dabei ersetzt.
@@ -464,7 +465,7 @@ Konfiguration des Clients. Ein Client, der nur lokale Programme startet (stdio),
   Computer, und eine neue Verbindung muss ihre erste Anfrage innerhalb von 10 Sekunden senden. Ein
   Aufruf bricht ab, wenn sein Client die Verbindung schliesst, etwa nach einem eigenen Timeout.
 - Aufnahmen landen auf dem Schreibtisch des Macs, wie mit ⌘R. Jeder Aufruf steht im Log
-  (`~/Library/Logs/MirrorAct.log`), ohne das Token; abgewiesene Anfragen höchstens einmal pro
+  (`~/Library/Logs/MirrorAct.log`), ohne das Token und ohne Text vom Bildschirm; abgewiesene Anfragen höchstens einmal pro
   Minute je Adresse und Grund.
 
 ## Datenschutz

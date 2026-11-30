@@ -329,7 +329,7 @@ token.
 
 **Whoever has the token can control every mirrored device**: tap, type, read the screen and record
 it. Keep it secret, and make a new one if it got out. Turning the API off, or Device → Stop Remote
-Control, closes the port at once.
+Control, closes the port at once, and input that is still waiting is not played.
 
 **Only this Mac, or the network.** By default only programs on this Mac can connect (127.0.0.1 and
 ::1). With "Reachable from other devices in the network" on, MirrorAct listens on every network
@@ -418,8 +418,8 @@ client's configuration. A client that only starts local programs (stdio) can rea
   `list_devices` work without it. The API starts control by itself when a tool needs it, also with
   "Start control when a device connects" turned off; the first start can take up to a minute. If it
   fails, the call answers with the reason and the mirror window shows it as a notice, not as an
-  alert. `open_device` opens an iPhone or iPad on a cable once MirrorAct has camera access (open
-  it once yourself); over AirPlay, start Screen Mirroring on the device.
+  alert. `open_device` opens an iPhone or iPad on a cable once MirrorAct has camera and
+  microphone access (open it once yourself and allow both); over AirPlay, start Screen Mirroring on the device.
 - **Android:** `type_text` types plain ASCII text directly; other text (umlauts, emoji, other
   scripts) goes through the phone's clipboard, which it replaces.
 - **In the mirror window**, a small badge "Remote control" shows for ten seconds after a program
@@ -433,7 +433,7 @@ client's configuration. A client that only starts local programs (stdio) can rea
   a new connection must send its first request within 10 seconds. A call stops when its client
   closes the connection, for example after a timeout of its own.
 - Recordings land on the Mac's desktop, like ⌘R. Every call is written to the log
-  (`~/Library/Logs/MirrorAct.log`), without the token; refused requests at most once a minute per
+  (`~/Library/Logs/MirrorAct.log`), without the token and without text from the screen; refused requests at most once a minute per
   address and reason.
 
 ## Privacy
