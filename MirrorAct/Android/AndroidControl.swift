@@ -7,6 +7,11 @@ final class AndroidControl: DeviceControl {
     private let client: ScrcpyClient
     private let samsung: Bool
     private var clipboardSequence: UInt64 = 0
+    /// When the last paste went to the phone, the remote API's or the user's ⌘V (main thread)
+    private var lastPaste: ContinuousClock.Instant?
+    /// How long a paste waits after the one before: the app reads the clipboard only when it
+    /// handles the paste key, and a paste that came sooner would replace what it reads
+    static let pasteGap: Duration = .milliseconds(250)
     let buttons: [DeviceButton]
 
     init(client: ScrcpyClient, info: AndroidDeviceInfo?) {
@@ -176,6 +181,7 @@ final class AndroidControl: DeviceControl {
         message.u8(1)               // paste right away
         message.string(text)
         client.send(message.data)
+        lastPaste = .now
     }
 
     // MARK: Remote API
@@ -187,7 +193,6 @@ final class AndroidControl: DeviceControl {
     @MainActor func perform(_ input: DeviceInput) async throws {
         switch input {
         case let .text(text):
-            var pasted = false
             for step in Self.textSteps(text) {
                 try Task.checkCancellation()
                 switch step {
@@ -196,14 +201,8 @@ final class AndroidControl: DeviceControl {
                     message.string(part)
                     client.send(message.data)
                 case let .paste(part):
-                    // The app reads the clipboard only when it handles the paste key, so the next
-                    // paste must not replace the clipboard before that
-                    if pasted {
-                        try await requireSent()
-                        try await Task.sleep(nanoseconds: 250_000_000)
-                    }
+                    try await waitAfterLastPaste()
                     paste(part)
-                    pasted = true
                 case let .key(keycode):
                     tap(keycode: keycode)
                 }
@@ -214,6 +213,18 @@ final class AndroidControl: DeviceControl {
             try await replay(input)
         }
         try await requireSent()
+    }
+
+    /// Waits until the last paste, also one of an earlier call or the user's ⌘V, is `pasteGap`
+    /// old: the app may not have read the clipboard before
+    @MainActor private func waitAfterLastPaste() async throws {
+        guard let lastPaste else { return }
+        // the last paste has left the Mac; the gap is counted from when it was handed on
+        try await requireSent()
+        let ready = lastPaste.advanced(by: Self.pasteGap)
+        if ContinuousClock.now < ready {
+            try await Task.sleep(until: ready, clock: .continuous)
+        }
     }
 
     /// The messages sent so far have been written to the phone's socket

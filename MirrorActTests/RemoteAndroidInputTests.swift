@@ -52,11 +52,46 @@ final class RemoteAndroidInputTests: XCTestCase {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
+    /// Two texts the phone cannot type, one call after the other (`type_text("Zürich")`, then
+    /// `type_text("Genève")`): the second paste waits until the app had time to read the first
+    func testAPasteWaitsForThePasteOfTheCallBefore() async throws {
+        try await control.perform(.text("Zürich"))
+        try await control.perform(.text("Genève"))
+        try await waitForMessages(2)
+        let pastes = pastes()
+        XCTAssertEqual(pastes.map(\.text), ["Zürich", "Genève"])
+        XCTAssertGreaterThanOrEqual(seconds(pastes[1].time - pastes[0].time), seconds(AndroidControl.pasteGap) - 0.03)
+    }
+
+    /// … also after the user's ⌘V in the window, and within one text
+    func testAPasteWaitsForTheUsersPasteAndTheOneBeforeInTheSameText() async throws {
+        control.paste("from the Mac")
+        try await control.perform(.text("Grüsse\nAdieu – à bientôt"))
+        try await waitForMessages(5)
+        let pastes = pastes()
+        XCTAssertEqual(pastes.map(\.text), ["from the Mac", "Grüsse", "Adieu – à bientôt"])
+        for (earlier, later) in zip(pastes, pastes.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(seconds(later.time - earlier.time), seconds(AndroidControl.pasteGap) - 0.03)
+        }
+        // Return between them, down and up
+        XCTAssertEqual(reader.messages.compactMap(\.message.keycode), [66, 66])
+    }
+
+    /// Text that the phone can type goes at once, without waiting for an earlier paste
+    func testTypedTextDoesNotWait() async throws {
+        try await control.perform(.text("Zürich"))
+        let started = ContinuousClock.now
+        try await control.perform(.text("ok"))
+        XCTAssertLessThan(seconds(ContinuousClock.now - started), 0.1)
+        try await waitForMessages(2)
+        XCTAssertEqual(reader.messages.map(\.message.type), [9, 1])
+    }
+
     /// A cancelled call stops between the steps of its text: what follows is not sent
     func testACancelledTextStopsBetweenItsSteps() async throws {
         let control = control!
         let typing = Task { try await control.perform(.text("Zürich\nGenève\nok")) }
-        // the first paste and Return are sent, the second paste waits
+        // the first paste and Return are sent, the second paste waits for the gap
         try await waitForMessages(3)
         typing.cancel()
         do {
