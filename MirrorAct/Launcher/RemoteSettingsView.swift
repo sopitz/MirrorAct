@@ -46,7 +46,8 @@ struct RemoteSettingsView: View {
     private var state: RemoteServer.State { preview?.state ?? remote.state }
     private var token: String? { preview?.token ?? remote.token }
 
-    /// The ports a user may choose: none of the system's below 1024, which need root
+    /// The ports a user may choose: not the well-known ones below 1024, which belong to system
+    /// services
     static let ports = 1024...65535
 
     private var typedPort: Int? {
