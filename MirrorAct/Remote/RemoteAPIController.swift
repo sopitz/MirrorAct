@@ -36,6 +36,8 @@ final class RemoteAPIController: ObservableObject {
     let server: RemoteServer
     private let settings: AppSettings
     private let tokens: RemoteTokenStore
+    /// the app's toolbox, which plays no more input once the API is off
+    private let devices: DeviceToolbox?
     /// the sessions of the open mirror windows, for the indicator
     private let sessions: () -> [MirrorSession]
     private let indicatorDuration: TimeInterval
@@ -47,6 +49,7 @@ final class RemoteAPIController: ObservableObject {
          limits: RemoteHTTPServer.Limits = RemoteHTTPServer.Limits()) {
         self.settings = settings
         self.tokens = tokens
+        devices = toolbox as? DeviceToolbox
         self.sessions = sessions
         self.indicatorDuration = indicatorDuration
         server = RemoteServer(toolbox: toolbox, limits: limits)
@@ -114,6 +117,7 @@ final class RemoteAPIController: ObservableObject {
         observation = nil
         lastWanted = nil
         server.stop()
+        devices?.isStopped = true
         endIndicators()
     }
 
@@ -125,9 +129,11 @@ final class RemoteAPIController: ObservableObject {
         guard Self.runs(wanted), let token = currentToken(),
               let configuration = Self.configuration(for: wanted, token: token) else {
             server.stop()
+            devices?.isStopped = true
             endIndicators()
             return
         }
+        devices?.isStopped = false
         server.start(configuration)
     }
 
@@ -193,8 +199,10 @@ final class RemoteAPIController: ObservableObject {
     private func record(_ activity: RemoteActivity) {
         let outcome = activity.error.map { "failed: \($0)" } ?? "done"
         Log.info("Remote API: \(activity.tool) on \(activity.device ?? "the current device") from \(activity.client) (\(activity.via)), \(outcome)")
-        // listing the devices acts on none
-        guard activity.tool != RemoteToolCatalog.listDevices.name,
+        // A call that ends after the API was turned off ("Stop Remote Control") was cancelled:
+        // the window has just said that remote control is off and does not show it again.
+        // Listing the devices acts on none.
+        guard server.configuration != nil, activity.tool != RemoteToolCatalog.listDevices.name,
               let session = DeviceToolbox.session(named: activity.device, among: sessions()) else { return }
         session.noteRemoteControl(for: indicatorDuration)
     }

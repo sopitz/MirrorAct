@@ -34,7 +34,8 @@ protocol RemoteDeviceHost: AnyObject {
     /// Starts mirroring the way the app's menu does (a device without a `blocker`); throws
     /// `.notReady` where that would stop at a question to the user (camera access)
     func open(_ device: RemoteAvailableDevice) throws
-    /// Closes the mirror window the way its close button does
+    /// Closes the mirror window of this session the way its close button does; nothing if the
+    /// window was closed already, also when another window of the device is open by now
     func close(_ session: MirrorSession)
     /// Android: the adb serial the device streams over and what was read from it (its display)
     func androidDevice(of session: MirrorSession) -> (serial: String, info: AndroidDeviceInfo?)?
@@ -118,7 +119,7 @@ final class AppDeviceHost: RemoteDeviceHost {
     }
 
     func close(_ session: MirrorSession) {
-        model.closeMirror(sessionID: session.id)
+        model.closeMirror(session)
     }
 
     func androidDevice(of session: MirrorSession) -> (serial: String, info: AndroidDeviceInfo?)? {

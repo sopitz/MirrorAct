@@ -62,6 +62,14 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         }
     }
 
+    /// The port of the controller's server, once it has the token (read on another thread) and
+    /// listens
+    @MainActor
+    private func waitUntilListening(_ controller: RemoteAPIController) async throws -> UInt16 {
+        try await waitUntil("the server starts") { controller.state != .stopped }
+        return try await waitUntilListening(controller.server)
+    }
+
     // MARK: The settings
 
     @MainActor
@@ -277,6 +285,32 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         try await waitUntil("the second window shows the call") { second.isRemotelyControlled }
         AppSettings.shared.remoteAPIEnabled = false
         XCTAssertFalse(second.isRemotelyControlled)
+    }
+
+    /// A call that ends after "Stop Remote Control" (it was cancelled, or ended anyway) does not
+    /// bring the badge back: the window has just said that remote control is off
+    @MainActor
+    func testACallThatEndsAfterTheAPIWasTurnedOffIsNotShown() async throws {
+        let session = MirrorSession(id: "usb:first", kind: .cable, deviceName: "iPhone", modelIdentifier: "iPhone14,2",
+                                    muted: true)
+        let toolbox = FakeToolbox()
+        toolbox.answer { name, _ in
+            // ends when it is cancelled, or after a while
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            return .text("\(name) done")
+        }
+        let controller = makeController(toolbox: toolbox, sessions: { [session] }, indicator: 10)
+        setExperimentalFeatures(true)
+        AppSettings.shared.remoteAPIEnabled = true
+        controller.activate()
+        let port = try await waitUntilListening(controller)
+        let token = try XCTUnwrap(controller.token)
+        let call = Task { try? await self.post("/v1/devices/usb:first/tap", port: port, json: ["x": 1, "y": 1], token: token) }
+        try await waitUntil("the call runs") { toolbox.calls.count == 1 }
+        controller.stopRemoteControl()
+        _ = await call.value
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertFalse(session.isRemotelyControlled)
     }
 
     // MARK: End to end

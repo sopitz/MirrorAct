@@ -182,12 +182,14 @@ final class AndroidControl: DeviceControl {
 
     /// Text and keys as `textSteps` plan them, gestures and buttons through `replay`. Returns
     /// once the messages have left the Mac: the scrcpy server injects them in order as they
-    /// arrive, it does not say when the phone has carried them out.
+    /// arrive, it does not say when the phone has carried them out. Throws if the connection
+    /// to the phone is gone, and stops between the steps of a text once the call is cancelled.
     @MainActor func perform(_ input: DeviceInput) async throws {
         switch input {
         case let .text(text):
             var pasted = false
             for step in Self.textSteps(text) {
+                try Task.checkCancellation()
                 switch step {
                 case let .type(part):
                     var message = Message(type: 1)
@@ -197,8 +199,8 @@ final class AndroidControl: DeviceControl {
                     // The app reads the clipboard only when it handles the paste key, so the next
                     // paste must not replace the clipboard before that
                     if pasted {
-                        await client.sent()
-                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        try await requireSent()
+                        try await Task.sleep(nanoseconds: 250_000_000)
                     }
                     paste(part)
                     pasted = true
@@ -211,7 +213,14 @@ final class AndroidControl: DeviceControl {
         case .gesture, .button:
             try await replay(input)
         }
-        await client.sent()
+        try await requireSent()
+    }
+
+    /// The messages sent so far have been written to the phone's socket
+    @MainActor private func requireSent() async throws {
+        guard await client.sent() else {
+            throw DeviceInputError(message: "The connection to the phone has ended.")
+        }
     }
 
     /// One piece of text as it goes to the phone

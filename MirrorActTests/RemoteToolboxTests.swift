@@ -151,6 +151,46 @@ final class RemoteToolboxTests: XCTestCase {
         result.content.compactMap { if case let .text(text) = $0 { text } else { nil } }.joined(separator: "\n")
     }
 
+    /// Waits on the main actor, which the toolbox and the fakes need, until `condition` holds
+    private func waitUntil(_ what: String, timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { throw RemoteTestError.timeout(what) }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    /// The error a call running in `task` ends with
+    private func failure(of task: Task<RemoteToolResult, Error>, file: StaticString = #filePath,
+                         line: UInt = #line) async -> Error? {
+        do {
+            _ = try await task.value
+            XCTFail("the call should fail", file: file, line: line)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    /// Starts a tap that holds the device's lane for `duration` and returns once its finger is down
+    private func holdTheLane(of session: MirrorSession, for duration: Double = 0.4) async throws -> Task<RemoteToolResult, Error> {
+        let fake = control(of: session)
+        let before = fake.touches.count
+        let device = JSONValue.string(session.id)
+        let first = Task { try await toolbox.call("tap", arguments: ["device": device, "x": 10, "y": 10,
+                                                                     "duration": .number(duration)]) }
+        try await waitUntil("the first finger is down") { fake.touches.count > before }
+        return first
+    }
+
+    /// Starts a call that waits in the lane behind another one
+    private func queue(_ tool: String, _ arguments: [String: JSONValue]) async throws -> Task<RemoteToolResult, Error> {
+        let task = Task { try await toolbox.call(tool, arguments: arguments) }
+        // it gets as far as the lane
+        try await Task.sleep(nanoseconds: 50_000_000)
+        return task
+    }
+
     // MARK: Device ids
 
     func testTheOnlyMirroredDeviceIsTheCurrentOne() async throws {
@@ -454,6 +494,120 @@ final class RemoteToolboxTests: XCTestCase {
         XCTAssertEqual(error?.kind, .notReady)
         // looking needs no control
         _ = try await toolbox.call("screenshot", arguments: [:])
+    }
+
+    // MARK: Calls that wait in the lane
+
+    /// Input waiting behind another call while the window closes, the device goes away or its
+    /// control is replaced is not played: the caller learns why
+    func testQueuedInputIsNotPlayedWhenItsDeviceChanged() async throws {
+        let changes: [(String, (MirrorSession) -> Void)] = [
+            ("was closed", { [unowned self] session in self.host.sessions.removeAll { $0 === session } }),
+            ("Cable disconnected", { session in session.state = .disconnected("Cable disconnected") }),
+            ("lost its connection", { session in session.control = RemoteFakeControl() }),
+            ("Unlock", { session in (session.control as? RemoteFakeControl)?.state = .failed("Unlock the device.") }),
+        ]
+        for (mention, change) in changes {
+            host.sessions = []
+            let session = try addSession()
+            let fake = control(of: session)
+            let first = try await holdTheLane(of: session)
+            let second = try await queue("type_text", ["text": "hello"])
+            let screenshot = try await queue("screenshot", [:])
+            change(session)
+            _ = try await first.value
+            let error = await failure(of: second) as? RemoteToolError
+            XCTAssertEqual(error?.kind, .notReady, mention)
+            XCTAssertTrue(error?.message.contains(mention) == true, "\(mention): \(error?.message ?? "")")
+            XCTAssertEqual(fake.pasted, [], mention)
+            XCTAssertEqual(fake.touches.map(\.phase), [.began, .ended], mention)
+            if mention != "lost its connection" && mention != "Unlock" {
+                // the picture of a window that is gone is no picture of the device
+                let refused = await failure(of: screenshot) as? RemoteToolError
+                XCTAssertEqual(refused?.kind, .notReady, mention)
+            } else {
+                _ = try await screenshot.value
+            }
+        }
+    }
+
+    /// A call whose client went away while it waited plays nothing
+    func testACallCancelledWhileItWaitsPlaysNothing() async throws {
+        let session = try addSession()
+        let first = try await holdTheLane(of: session)
+        let second = try await queue("swipe", ["fromX": 100, "fromY": 100, "toX": 200, "toY": 200])
+        second.cancel()
+        _ = try await first.value
+        let error = await failure(of: second)
+        XCTAssertTrue(error is CancellationError, "\(String(describing: error))")
+        XCTAssertEqual(control(of: session).touches.filter { $0.phase == .began }.count, 1)
+    }
+
+    /// Turning the API off stops the input that waits, also before the server has cancelled the
+    /// calls, and every call after it
+    func testNothingIsPlayedOnceTheAPIIsOff() async throws {
+        let session = try addSession()
+        let fake = control(of: session)
+        let first = try await holdTheLane(of: session)
+        let second = try await queue("type_text", ["text": "hello", "submit": true])
+        toolbox.isStopped = true
+        _ = try await first.value
+        let error = await failure(of: second) as? RemoteToolError
+        XCTAssertEqual(error?.kind, .notReady)
+        XCTAssertTrue(error?.message.contains("turned off") == true, error?.message ?? "")
+        let later = await failure("press_button", ["button": "home"])
+        XCTAssertEqual(later?.kind, .notReady)
+        XCTAssertEqual(fake.pasted, [])
+        XCTAssertEqual(fake.keyCodes, [])
+        XCTAssertEqual(fake.pressed, [])
+        XCTAssertEqual(fake.touches.count, 2)
+    }
+
+    /// Waiting for the picture after an input ends at once when the call is cancelled, instead
+    /// of going on until `settleLimit` without sleeping
+    func testWaitingForThePictureEndsWhenTheCallIsCancelled() async throws {
+        let session = try addSession(gray: 40)
+        let sink = session.sink
+        let wait = Task { await RemoteScreen.settledFrame(of: sink, after: MirrorRecorder.now) != nil }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let cancelled = Date()
+        wait.cancel()
+        _ = await wait.value
+        XCTAssertLessThan(Date().timeIntervalSince(cancelled), 0.3)
+
+        // and so does a screenshot that waits for it
+        _ = try await toolbox.call("tap", arguments: ["x": 1, "y": 1])
+        let screenshot = Task { try await toolbox.call("screenshot", arguments: [:]) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let started = Date()
+        screenshot.cancel()
+        let error = await failure(of: screenshot)
+        XCTAssertTrue(error is CancellationError, "\(String(describing: error))")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.3)
+    }
+
+    /// The lane of a closed window stays while a call still waits in it, so that a call on the
+    /// device's next window does not run beside the old ones
+    func testClosingKeepsTheLaneOfCallsThatStillWait() async throws {
+        let session = try addSession()
+        let lane = toolbox.lane(session)
+        let first = try await holdTheLane(of: session)
+        let close = try await queue("close_device", ["device": "usb:phone"])
+        let late = try await queue("type_text", ["text": "late"])
+        _ = try await first.value
+        _ = try await close.value
+        XCTAssertEqual(host.closed, ["usb:phone"])
+        let error = await failure(of: late) as? RemoteToolError
+        XCTAssertTrue(error?.message.contains("was closed") == true, error?.message ?? "")
+        XCTAssertTrue(toolbox.lane(session) === lane, "the lane was dropped while a call waited in it")
+        XCTAssertTrue(lane.isIdle)
+        XCTAssertEqual(control(of: session).pasted, [])
+
+        // without a call waiting, closing drops it
+        try addSession()
+        let next = toolbox.lane(host.sessions[0])
+        _ = try await toolbox.call("close_device", arguments: ["device": "usb:phone"])
+        XCTAssertFalse(toolbox.lane(session) === next)
     }
 
     // MARK: Screenshots

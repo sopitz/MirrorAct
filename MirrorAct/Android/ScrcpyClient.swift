@@ -85,12 +85,29 @@ final class ScrcpyClient: @unchecked Sendable {
     }
 
     /// Returns once every control message sent so far has been written to the socket (or dropped
-    /// because the connection is gone): the remote API waits for its input with this
-    func sent() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            writeQueue.async { continuation.resume() }
+    /// because the connection is gone): the remote API waits for its input with this. false = the
+    /// control socket is closed (the connection ended, or it never came up), so messages may
+    /// have been dropped.
+    func sent() async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            writeQueue.async { [self] in
+                // a failed write has closed the socket by now (finish)
+                let open = lock.withLock { controlFD >= 0 && !stopped }
+                continuation.resume(returning: open)
+            }
         }
     }
+
+    #if DEBUG
+    /// For the tests: the control messages go to `fd` (one end of a socket pair) as if the phone
+    /// were connected; `stop()` closes it
+    func useControlSocketForTesting(_ fd: Int32) {
+        lock.withLock {
+            controlFD = fd
+            sockets.append(fd)
+        }
+    }
+    #endif
 
     // MARK: Connection setup
 

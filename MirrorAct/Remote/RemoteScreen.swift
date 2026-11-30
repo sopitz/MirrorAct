@@ -28,7 +28,8 @@ enum RemoteScreen {
     /// (host time): a frame that arrived after the input, seen no earlier than `minimumWait`
     /// after it, and that stayed the same for `stillFor` (Android repeats its last frame while
     /// nothing changes; an iPhone sends none). Returns at the latest `settleLimit` after the
-    /// input; at once without an input.
+    /// input; at once without an input, and at once when the task is cancelled (its caller is
+    /// gone), without waiting for the picture to settle.
     @MainActor
     static func settledFrame(of sink: FrameSink, after inputEnd: CMTime?,
                              now: () -> CMTime = { MirrorRecorder.now }) async -> CVPixelBuffer? {
@@ -36,15 +37,13 @@ enum RemoteScreen {
         let deadline = CMTimeAdd(inputEnd, CMTime(seconds: settleLimit, preferredTimescale: 1000))
         let earliest = CMTimeAdd(inputEnd, CMTime(seconds: minimumWait, preferredTimescale: 1000))
         var still: (thumbnail: LumaImage, since: CMTime)?
-        while now() < deadline {
-            guard now() >= earliest else {
-                try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
-                continue
-            }
+        // a cancelled task does not sleep: without the check, the loop would compare
+        // thumbnails on the main thread as fast as it can until the deadline
+        while now() < deadline, !Task.isCancelled {
             let arrival = sink.latestArrival
             // cells of about 12 pixels of a phone frame: enough to see a page move or a control
             // change, and quick to compare on the main thread every few hundredths of a second
-            if arrival.isValid, arrival > inputEnd, let frame = sink.latestSource,
+            if now() >= earliest, arrival.isValid, arrival > inputEnd, let frame = sink.latestSource,
                let thumbnail = FramePixels.thumbnail(of: frame)?.image.downsampled(by: 4) {
                 let time = now()
                 if let still, same(still.thumbnail, thumbnail) {

@@ -454,10 +454,11 @@ final class AppModel: ObservableObject {
         controllers.values.map(\.session).sorted { $0.id < $1.id }
     }
 
-    /// Closes the mirror window of a session the way its close button does; false if none is open
+    /// Closes the mirror window of `session` the way its close button does; false if it is
+    /// closed already. Another window of the same device, opened since, stays open.
     @discardableResult
-    func closeMirror(sessionID: String) -> Bool {
-        guard let controller = controllers[sessionID] else { return false }
+    func closeMirror(_ session: MirrorSession) -> Bool {
+        guard let controller = controllers[session.id], controller.session === session else { return false }
         controller.close()
         return true
     }

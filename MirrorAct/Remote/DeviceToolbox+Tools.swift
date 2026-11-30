@@ -12,7 +12,7 @@ extension DeviceToolbox {
         let format = RemoteScreen.Format(rawValue: arguments.string("format") ?? "jpeg") ?? .jpeg
         let full = arguments.string("size") == "full"
         let withFrame = arguments.bool("deviceFrame")
-        return try await lane(session).run {
+        return try await inLane(session) {
             let frame = try await settledFrame(of: session)
             guard let screen = FrameRenderer.cgImage(from: frame) else {
                 throw RemoteToolError(.failed, "The picture of \(session.deviceName) could not be read.")
@@ -76,7 +76,7 @@ extension DeviceToolbox {
             point = try space.unitPoint(x: arguments.number("x") ?? 0, y: arguments.number("y") ?? 0, normalized: normalized)
         }
         let control = try await readyControl(session)
-        return try await lane(session).run {
+        return try await inLane(session, with: control) {
             var matched: RecognizedLine?
             var current = space
             if let text {
@@ -129,7 +129,7 @@ extension DeviceToolbox {
                                      normalized: normalized, names: ("toX", "toY"))
         let duration = arguments.number("duration") ?? 0.3
         let control = try await readyControl(session)
-        return try await lane(session).run {
+        return try await inLane(session, with: control) {
             try await play(.gesture(RemoteGestures.line(from: from, to: to, duration: duration)), on: session, with: control)
             let start = space.pixels(from), end = space.pixels(to)
             return .text("Swiped \(session.deviceName) from \(Int(start.x.rounded())), \(Int(start.y.rounded())) to \(Int(end.x.rounded())), \(Int(end.y.rounded())).",
@@ -153,7 +153,7 @@ extension DeviceToolbox {
                                             startX: arguments.has("x") ? start.x : nil,
                                             startY: arguments.has("y") ? start.y : nil)
         let control = try await readyControl(session)
-        return try await lane(session).run {
+        return try await inLane(session, with: control) {
             try await play(.gesture(gesture.points), on: session, with: control)
             let from = space.pixels(gesture.from), to = space.pixels(gesture.to)
             return .text("Scrolled \(session.deviceName) \(direction.rawValue): the finger moved from \(Int(from.x.rounded())), \(Int(from.y.rounded())) to \(Int(to.x.rounded())), \(Int(to.y.rounded())).",
@@ -179,7 +179,7 @@ extension DeviceToolbox {
             throw RemoteToolError(.invalidArguments, "text of type_text has \(text.count) characters; it takes at most \(Self.longestText) at a time.")
         }
         let control = try await readyControl(session)
-        return try await lane(session).run {
+        return try await inLane(session, with: control) {
             if !text.isEmpty { try await play(.text(text), on: session, with: control) }
             if submit { try await play(.key(.return, count: 1), on: session, with: control) }
             var message = "Typed \(text.count) character\(text.count == 1 ? "" : "s") on \(session.deviceName)"
@@ -202,7 +202,7 @@ extension DeviceToolbox {
         }
         let count = arguments.integer("count") ?? 1
         let control = try await readyControl(session)
-        return try await lane(session).run {
+        return try await inLane(session, with: control) {
             try await play(.key(key, count: count), on: session, with: control)
             return .text("Pressed \(key.rawValue)\(count > 1 ? " \(count) times" : "") on \(session.deviceName).",
                          structured: ["device": .string(session.id), "key": .string(key.rawValue), "count": .number(Double(count))])
@@ -227,7 +227,7 @@ extension DeviceToolbox {
             throw RemoteToolError(.unsupported, message)
         }
         let control = try await readyControl(session)
-        return try await lane(session).run {
+        return try await inLane(session, with: control) {
             try await play(.button(button), on: session, with: control)
             return .text("Pressed \(name) on \(session.deviceName).",
                          structured: ["device": .string(session.id), "button": .string(name)])
@@ -239,7 +239,7 @@ extension DeviceToolbox {
     func readText(_ arguments: RemoteArguments) async throws -> RemoteToolResult {
         let session = try session(arguments)
         try requireLive(session)
-        return try await lane(session).run {
+        return try await inLane(session) {
             let frame = try await settledFrame(of: session)
             let space = RemoteScreenSpace(video: CGSize(width: CVPixelBufferGetWidth(frame), height: CVPixelBufferGetHeight(frame)))
             guard let recognized = await TextRecognizer.recognize(frame) else {
@@ -276,7 +276,7 @@ extension DeviceToolbox {
         // the agent of an iPhone or iPad reads the tree; Android needs only adb
         var control: DeviceControl?
         if session.kind != .android { control = try await readyControl(session) }
-        return try await lane(session).run {
+        return try await inLane(session, with: control) {
             // the screen should be done with the last input, as for a screenshot
             let frame = try await settledFrame(of: session)
             let video = CGSize(width: CVPixelBufferGetWidth(frame), height: CVPixelBufferGetHeight(frame))

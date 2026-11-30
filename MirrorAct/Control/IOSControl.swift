@@ -352,7 +352,11 @@ final class IOSControl: @preconcurrency DeviceControl {
         guard !commands.isEmpty else {
             throw DeviceInputError(message: "\(session?.deviceName ?? "The device") cannot do that.")
         }
-        for command in commands { _ = try await run(command) }
+        for command in commands {
+            // a call that was cancelled (its client went away, the API was turned off) stops here
+            try Task.checkCancellation()
+            _ = try await run(command)
+        }
     }
 
     /// The accessibility tree of the app in front, as WebDriverAgent's `GET /source?format=json`
