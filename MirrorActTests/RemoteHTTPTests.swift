@@ -325,6 +325,32 @@ final class RemoteHTTPTests: RemoteServerTestCase {
     }
 
     @MainActor
+    func testHEADIsAnsweredWithoutABody() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send("HEAD /v1/devices HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        let head = try await connection.readResponse(bodyless: true)
+        XCTAssertEqual(head.status, 405)
+        XCTAssertGreaterThan(Int(head.headers["content-length"] ?? "") ?? 0, 0)
+        // nothing follows the head: the next answer on the connection is read as itself
+        try await connection.send("GET /v1/devices HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n\r\n")
+        let next = try await connection.readResponse()
+        XCTAssertEqual(next.status, 200)
+        XCTAssertNotNil(next.json)
+        XCTAssertEqual(connection.unreadByteCount, 0)
+        XCTAssertEqual(toolbox.calls.map(\.name), ["list_devices"])
+
+        // nor does a refusal carry one
+        let refused = RawHTTPConnection(port: port)
+        try await refused.open()
+        try await refused.send("HEAD /v1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        try await assertEqual(try await refused.readResponse(bodyless: true).status, 401)
+        try await refused.waitUntilClosed()
+        XCTAssertEqual(refused.unreadByteCount, 0)
+    }
+
+    @MainActor
     func testExpectContinueGetsAnInterimAnswer() async throws {
         let (_, toolbox, port) = try await startServer()
         let connection = RawHTTPConnection(port: port)

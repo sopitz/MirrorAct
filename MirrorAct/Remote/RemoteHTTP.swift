@@ -82,7 +82,9 @@ struct RemoteHTTPResponse: Sendable {
     /// The bytes on the wire. `keepAliveTimeout` is said in a Keep-Alive header, so that a
     /// client stops sending on a connection shortly before the server closes it for idling
     /// (Node's fetch reads it); otherwise a request could cross the closing on the way.
-    func serialized(keepAlive: Bool, keepAliveTimeout: TimeInterval? = nil) -> Data {
+    /// `includeBody` false is the answer to HEAD: the same head, Content-Length included, but no
+    /// body, which the client does not read and would take for the start of the next answer.
+    func serialized(keepAlive: Bool, keepAliveTimeout: TimeInterval? = nil, includeBody: Bool = true) -> Data {
         var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
         for (name, value) in headers {
             head += "\(name): \(value)\r\n"
@@ -97,7 +99,7 @@ struct RemoteHTTPResponse: Sendable {
         }
         head += "\r\n"
         var data = Data(head.utf8)
-        data.append(body)
+        if includeBody { data.append(body) }
         return data
     }
 

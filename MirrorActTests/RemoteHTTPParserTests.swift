@@ -314,6 +314,15 @@ final class RemoteHTTPParserTests: XCTestCase {
         XCTAssertFalse(closing.contains("Keep-Alive"))
     }
 
+    func testTheAnswerToHEADHasNoBody() {
+        let response = RemoteHTTPResponse.json(["a": 1], status: 405)
+        let head = String(decoding: response.serialized(keepAlive: true, includeBody: false), as: UTF8.self)
+        XCTAssertTrue(head.hasPrefix("HTTP/1.1 405 Method Not Allowed\r\n"), head)
+        // the length of the body that a GET would have got
+        XCTAssertTrue(head.contains("\r\nContent-Length: 7\r\n"))
+        XCTAssertTrue(head.hasSuffix("\r\n\r\n"), head)
+    }
+
     func testErrorsHaveOneForm() throws {
         let response = RemoteHTTPResponse.error(409, kind: "notReady", "Wait.")
         XCTAssertEqual(response.status, 409)

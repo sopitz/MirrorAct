@@ -439,13 +439,14 @@ final class RemoteHTTPServer: @unchecked Sendable {
             guard phase == .processing else { return }
             task = nil
             let keepAlive = request.keepAlive && !response.closesConnection && !peerClosed
-            send(response, keepAlive: keepAlive)
+            send(response, keepAlive: keepAlive, includeBody: request.method != "HEAD")
         }
 
-        private func send(_ response: RemoteHTTPResponse, keepAlive: Bool) {
+        private func send(_ response: RemoteHTTPResponse, keepAlive: Bool, includeBody: Bool = true) {
             guard phase != .closed, phase != .closing else { return }
             let bytes = response.serialized(keepAlive: keepAlive,
-                                            keepAliveTimeout: keepAlive ? limits.idleTimeout : nil)
+                                            keepAliveTimeout: keepAlive ? limits.idleTimeout : nil,
+                                            includeBody: includeBody)
             if keepAlive {
                 connection.send(content: bytes, completion: .contentProcessed { [weak self] error in
                     guard let self, self.phase != .closed else { return }
