@@ -272,6 +272,50 @@ final class RemoteMCPTests: RemoteServerTestCase {
     }
 
     @MainActor
+    func testABatchHoldsAtMost32Messages() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let calls = (1...33).map { rpc("tools/call", id: .number(Double($0)), params: ["name": "screenshot"]) }
+        let tooMany = try await mcp(.array(calls), port: port)
+        XCTAssertEqual(tooMany.status, 400)
+        XCTAssertEqual(tooMany.json?["error"]?["code"], .number(Double(RemoteMCP.invalidRequest)))
+        XCTAssertEqual(tooMany.json?["id"], .null)
+        XCTAssertTrue(toolbox.calls.isEmpty)
+        let enough = try await mcp(.array(Array(calls.prefix(32))), port: port)
+        XCTAssertEqual(enough.status, 200)
+        XCTAssertEqual(enough.json?.arrayValue?.count, 32)
+        XCTAssertEqual(toolbox.calls.count, 32)
+    }
+
+    @MainActor
+    func testClosingTheConnectionStopsABatch() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let gate = Gate()
+        toolbox.answer { _, _ in
+            try await gate.wait()
+            return .text("done")
+        }
+        let body = JSONValue.array((1...3).map { rpc("tools/call", id: .number(Double($0)),
+                                                     params: ["name": "press_key", "arguments": ["key": "tab", "count": 100]]) }).data()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        try await connection.send(Data(("POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n"
+            + "Content-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n").utf8) + body)
+        let deadline = Date().addingTimeInterval(5)
+        while gate.counts.waiting == 0, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        connection.close()
+        while gate.counts.cancelled == 0, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(gate.counts.cancelled, 1)
+        // the calls after the cancelled one never start
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(toolbox.calls.count, 1)
+        XCTAssertEqual(gate.counts.entered, 1)
+    }
+
+    @MainActor
     func testNumbersOutsideTheRangeOfADecimalAreEchoed() async throws {
         let (_, toolbox, port) = try await startServer()
         // as ids: NSDecimalNumber has no room for these, and a NaN would end the app in JSONSerialization
