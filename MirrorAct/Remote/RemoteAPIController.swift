@@ -36,6 +36,8 @@ final class RemoteAPIController: ObservableObject {
     let server: RemoteServer
     private let settings: AppSettings
     private let tokens: RemoteTokenStore
+    /// the app's toolbox, which plays no more input once the API is off
+    private let devices: DeviceToolbox?
     /// the sessions of the open mirror windows, for the indicator
     private let sessions: () -> [MirrorSession]
     private let indicatorDuration: TimeInterval
@@ -47,6 +49,7 @@ final class RemoteAPIController: ObservableObject {
          limits: RemoteHTTPServer.Limits = RemoteHTTPServer.Limits()) {
         self.settings = settings
         self.tokens = tokens
+        devices = toolbox as? DeviceToolbox
         self.sessions = sessions
         self.indicatorDuration = indicatorDuration
         server = RemoteServer(toolbox: toolbox, limits: limits)
@@ -114,36 +117,61 @@ final class RemoteAPIController: ObservableObject {
         observation = nil
         lastWanted = nil
         server.stop()
+        devices?.isStopped = true
         endIndicators()
     }
 
     private var lastWanted: Wanted?
+    /// the keychain is being read, off the main thread
+    private var loadingToken = false
 
     private func apply(_ wanted: Wanted) {
         lastWanted = wanted
         // (the server logs when it listens and when it stops)
-        guard Self.runs(wanted), let token = currentToken(),
+        guard Self.runs(wanted), let token,
               let configuration = Self.configuration(for: wanted, token: token) else {
             server.stop()
+            devices?.isStopped = true
             endIndicators()
+            // the server starts once the token is read
+            if Self.runs(wanted), token == nil { loadToken() }
             return
         }
+        devices?.isStopped = false
         server.start(configuration)
     }
 
-    /// The token in use, from the keychain the first time, made and stored if there is none
-    private func currentToken() -> String? {
-        if let token { return token }
-        switch tokens.load() {
+    /// Reads the token from the keychain, the first time the API is to run, and then applies the
+    /// settings again. The keychain may ask the user first (an item that another build of
+    /// MirrorAct wrote, a locked keychain), which would hold the app while it is read on the
+    /// main thread, at launch before any window is up; so it is read on another thread.
+    private func loadToken() {
+        guard !loadingToken else { return }
+        loadingToken = true
+        let tokens = tokens
+        Task { [weak self] in
+            let lookup = await Task.detached(priority: .userInitiated) { tokens.load() }.value
+            self?.tokenLoaded(lookup)
+        }
+    }
+
+    /// The keychain answered: the token in use, made and stored if there is none
+    private func tokenLoaded(_ lookup: RemoteTokenStore.Lookup) {
+        loadingToken = false
+        // a new token made meanwhile (Settings → Remote) stays
+        guard token == nil else { return }
+        switch lookup {
         case let .found(stored):
             token = stored
             tokenProblem = nil
         case .missing:
+            // a new item: macOS asks nothing for it
             store(RemoteToken.generate())
         case .unreadable:
+            // the server stays off until the user makes a new token or changes a setting
             tokenProblem = .unreadable
         }
-        return token
+        if token != nil, let lastWanted { apply(lastWanted) }
     }
 
     private func store(_ fresh: String) {
@@ -188,15 +216,41 @@ final class RemoteAPIController: ObservableObject {
 
     // MARK: Activity
 
-    /// Every tool call: a line in the log (never the token), and the mirror window of the device
-    /// it acted on shows that for a while
+    /// Every tool call: a line in the log (never the token, nor what was read from the screen),
+    /// and the mirror window of the device it acted on shows that for a while
     private func record(_ activity: RemoteActivity) {
-        let outcome = activity.error.map { "failed: \($0)" } ?? "done"
+        let outcome = activity.error.map { "failed: \(Self.loggedReason($0))" } ?? "done"
         Log.info("Remote API: \(activity.tool) on \(activity.device ?? "the current device") from \(activity.client) (\(activity.via)), \(outcome)")
-        // listing the devices acts on none
-        guard activity.tool != RemoteToolCatalog.listDevices.name,
+        // A call that ends after the API was turned off ("Stop Remote Control") was cancelled:
+        // the window has just said that remote control is off and does not show it again.
+        // Listing the devices acts on none.
+        guard server.configuration != nil, activity.tool != RemoteToolCatalog.listDevices.name,
               let session = DeviceToolbox.session(named: activity.device, among: sessions()) else { return }
         session.noteRemoteControl(for: indicatorDuration)
+    }
+
+    /// What the log keeps of the message of a failed call: its first part, before the details
+    /// that follow a colon or a line break, with quoted text left out. A message can hold text
+    /// read from the device's screen (the lines a tap on text matched, an error of the agent);
+    /// the caller gets it in the answer, but the log, which users attach to issues, does not.
+    nonisolated static func loggedReason(_ message: String) -> String {
+        var reason = message
+            .replacingOccurrences(of: "\"[^\"\n]*\"", with: "\"…\"", options: .regularExpression)
+            .replacingOccurrences(of: "“[^”\n]*”", with: "“…”", options: .regularExpression)
+        if let end = [reason.range(of: ": "), reason.range(of: "\n")].compactMap({ $0?.lowerBound }).min() {
+            reason = String(reason[..<end])
+        }
+        // a quote that does not end before the cut
+        let straight = reason.filter { $0 == "\"" }.count
+        if straight % 2 == 1, let open = reason.lastIndex(of: "\"") {
+            reason = String(reason[..<open]) + "…"
+        }
+        if reason.filter({ $0 == "“" }).count > reason.filter({ $0 == "”" }).count,
+           let open = reason.lastIndex(of: "“") {
+            reason = String(reason[..<open]) + "…"
+        }
+        let limit = 120
+        return reason.count > limit ? String(reason.prefix(limit)) + "…" : reason
     }
 
     private func endIndicators() {

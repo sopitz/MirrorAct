@@ -21,6 +21,8 @@ final class IOSControl: @preconcurrency DeviceControl {
         didSet { if state != oldValue { onStateChange?(state) } }
     }
     var onStateChange: ((ControlState) -> Void)?
+    /// why the last automatic start failed (the remote API tells its caller)
+    private(set) var quietStartFailure: String?
 
     private weak var session: MirrorSession?
     private let worker = ControlWorker()
@@ -106,6 +108,7 @@ final class IOSControl: @preconcurrency DeviceControl {
     private func begin(automatic: Bool) {
         guard !isActive else { return }
         let name = session?.deviceName ?? ""
+        quietStartFailure = nil
         state = .starting
         worker.start(deviceName: name, launch: { [weak self] udid, testRun, onOutput in
             // runs on the main thread
@@ -128,6 +131,7 @@ final class IOSControl: @preconcurrency DeviceControl {
                     Log.error("Control\(automatic ? " (automatic start)" : ""): \(error.localizedDescription)")
                     self.releaseAgent()
                     // automatic: quietly fall back to the "Control" button; clicking it says what is missing
+                    if automatic { self.quietStartFailure = error.localizedDescription }
                     self.state = automatic ? .off : .failed(error.localizedDescription)
                 }
             }
@@ -139,6 +143,7 @@ final class IOSControl: @preconcurrency DeviceControl {
         releaseAgent()
         touchPath = []
         scrollPath = []
+        quietStartFailure = nil
         state = .off
     }
 
@@ -336,23 +341,32 @@ final class IOSControl: @preconcurrency DeviceControl {
         case let .gesture(points):
             commands = [.touch(points.map { TouchPoint(x: $0.x, y: $0.y, time: $0.time) }, landscape: landscape)]
         case let .text(text):
-            commands = [.text(text)]
+            commands = [.text(DeviceInput.normalizingLineBreaks(text))]
         case let .key(key, count):
-            // the characters `key(_:)` sends for these keys
-            let character = switch key {
-            case .return: "\n"
-            case .backspace: "\u{8}"
-            case .delete: "\u{7F}"
-            case .tab: "\t"
-            }
-            commands = [.text(String(repeating: character, count: max(1, count)))]
+            commands = [.text(String(repeating: Self.character(for: key), count: max(1, count)))]
         case let .button(button):
             commands = self.commands(for: button)
         }
         guard !commands.isEmpty else {
             throw DeviceInputError(message: "\(session?.deviceName ?? "The device") cannot do that.")
         }
-        for command in commands { _ = try await run(command) }
+        for command in commands {
+            // a call that was cancelled (its client went away, the API was turned off) stops here
+            try Task.checkCancellation()
+            _ = try await run(command)
+        }
+    }
+
+    /// What the agent types for a key of the remote API: the characters `key(_:)` sends for
+    /// Return, ⌫ and Tab. Delete is the key that deletes forwards, XCUIKeyboardKey.forwardDelete;
+    /// "\u{7F}" is XCUIKeyboardKey.delete, which deletes backwards.
+    nonisolated static func character(for key: DeviceKey) -> String {
+        switch key {
+        case .return: "\n"
+        case .backspace: "\u{8}"
+        case .delete: "\u{F728}"
+        case .tab: "\t"
+        }
     }
 
     /// The accessibility tree of the app in front, as WebDriverAgent's `GET /source?format=json`
@@ -697,6 +711,13 @@ private final class ControlWorker: @unchecked Sendable {
             } catch {
                 item.completions.forEach { $0(.failure(error)) }
                 guard isCurrent(current) else { continue }
+                if case .source = command {
+                    // Reading the tree failed, most likely it took too long on a heavy screen. The
+                    // agent may still be busy with it and not answer the probe below in time, which
+                    // would end the control; the next input finds out whether the agent is gone.
+                    Log.error("Control: \(command.name) failed: \(error.localizedDescription)")
+                    continue
+                }
                 // an error during a gesture (e.g. device locked) is not a lost connection
                 if connection.isAlive() {
                     Log.error("Control: \(command.name) failed: \(error.localizedDescription)")
@@ -706,6 +727,14 @@ private final class ControlWorker: @unchecked Sendable {
             }
         }
     }
+
+    /// The longest the agent may take for the accessibility tree. The window's mouse and
+    /// keyboard wait behind it on this queue, so it is given up after this long, while a heavy
+    /// screen (a long web page) still fits, and not sent again after a timeout.
+    static let sourceTimeout: Double = 30
+    /// A request that fails sooner than this did not time out: the keep-alive connection had
+    /// closed in the meantime, and the tree is asked for once more on a new one
+    static let staleConnectionFailure: TimeInterval = 2
 
     /// Attributes of the accessibility tree the remote API does not use: left out, they cost the
     /// agent nothing to work out (`frame` is the same as `rect`, as text)
@@ -734,9 +763,16 @@ private final class ControlWorker: @unchecked Sendable {
             let locked = try connection.request("GET", "/wda/locked") as? Bool ?? false
             try connection.request("POST", locked ? "/wda/unlock" : "/wda/lock")
         case .source:
-            let tree = try connection.request(
-                "GET", "/session/\(session)/source?format=json&excluded_attributes=\(Self.unusedSourceAttributes)",
-                timeout: 60)
+            let path = "/session/\(session)/source?format=json&excluded_attributes=\(Self.unusedSourceAttributes)"
+            let started = Date()
+            let tree: Any?
+            do {
+                tree = try connection.request("GET", path, timeout: Self.sourceTimeout, retry: false)
+            } catch where !(error is AgentConnection.AgentError)
+                && Date().timeIntervalSince(started) < Self.staleConnectionFailure {
+                // the failed request closed the connection; this one opens a new one
+                tree = try connection.request("GET", path, timeout: Self.sourceTimeout, retry: false)
+            }
             // the screen in points (portrait) that the agent reported when the session opened
             return ["tree": tree.flatMap(JSONValue.init(any:)) ?? .null,
                     "screenWidth": .number(screen.width), "screenHeight": .number(screen.height)]

@@ -7,10 +7,13 @@ import XCTest
 /// The last tests go through the real device toolbox, with no device connected.
 final class RemoteAPIControllerTests: RemoteServerTestCase {
     /// A token store in memory that counts how often it is asked
-    private final class TokenBox {
+    private final class TokenBox: @unchecked Sendable {
         var lookup: RemoteTokenStore.Lookup
         var loads = 0
         var saved: [String] = []
+        /// a load waits for it, as the keychain does while macOS asks the user
+        var gate: DispatchSemaphore?
+        private(set) var loadedOnMainThread: Bool?
 
         init(_ lookup: RemoteTokenStore.Lookup = .missing) {
             self.lookup = lookup
@@ -18,6 +21,8 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
 
         var store: RemoteTokenStore {
             RemoteTokenStore(load: {
+                self.loadedOnMainThread = Thread.isMainThread
+                _ = self.gate?.wait(timeout: .now() + 10)
                 self.loads += 1
                 return self.lookup
             }, save: { token in
@@ -60,6 +65,14 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
             guard Date() < deadline else { throw RemoteTestError.timeout(what) }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+
+    /// The port of the controller's server, once it has the token (read on another thread) and
+    /// listens
+    @MainActor
+    private func waitUntilListening(_ controller: RemoteAPIController) async throws -> UInt16 {
+        try await waitUntil("the server starts") { controller.state != .stopped }
+        return try await waitUntilListening(controller.server)
     }
 
     // MARK: The settings
@@ -119,7 +132,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
 
         // the setting comes on: the server starts; it goes off: the server stops
         AppSettings.shared.experimentalFeatures = true
-        _ = try await waitUntilListening(controller.server)
+        _ = try await waitUntilListening(controller)
         AppSettings.shared.experimentalFeatures = false
         XCTAssertEqual(controller.state, .stopped)
     }
@@ -135,7 +148,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         XCTAssertEqual(tokens.loads, 0, "the keychain is asked only once the API is on")
 
         AppSettings.shared.remoteAPIEnabled = true
-        let port = try await waitUntilListening(controller.server)
+        let port = try await waitUntilListening(controller)
         let token = try XCTUnwrap(controller.token)
         XCTAssertTrue(token.hasPrefix(RemoteToken.prefix), token)
         XCTAssertEqual(tokens.saved, [token])
@@ -155,10 +168,59 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
 
         // on again: the same token, read once
         AppSettings.shared.remoteAPIEnabled = true
-        _ = try await waitUntilListening(controller.server)
+        _ = try await waitUntilListening(controller)
         XCTAssertEqual(controller.token, token)
         XCTAssertEqual(tokens.saved, [token])
         XCTAssertEqual(tokens.loads, 1)
+    }
+
+    /// At launch the keychain may ask the user for the token first (an item that another build of
+    /// MirrorAct wrote, a locked keychain): it is read on another thread, so that the app is not
+    /// held while the question is up, and the server starts once it is answered
+    @MainActor
+    func testTheTokenIsReadOffTheMainThread() async throws {
+        let tokens = TokenBox(.found("mirroract_stored"))
+        let gate = DispatchSemaphore(value: 0)
+        tokens.gate = gate
+        addTeardownBlock { gate.signal() }
+        let controller = makeController(tokens: tokens)
+        setExperimentalFeatures(true)
+        AppSettings.shared.remoteAPIEnabled = true
+        let started = Date()
+        controller.activate()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1, "the app waited for the keychain")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(controller.state, .stopped)
+        XCTAssertNil(controller.token)
+        // the settings change meanwhile: the keychain is still asked once
+        AppSettings.shared.remoteAPIEnabled = false
+        AppSettings.shared.remoteAPIEnabled = true
+
+        gate.signal()
+        let port = try await waitUntilListening(controller)
+        XCTAssertEqual(controller.token, "mirroract_stored")
+        XCTAssertEqual(tokens.loads, 1)
+        XCTAssertEqual(tokens.loadedOnMainThread, false)
+        try await assertEqual(try await send("GET", "/v1", port: port, token: "mirroract_stored").status, 200)
+    }
+
+    /// Turned off while the keychain is read: the server does not start when it answers
+    @MainActor
+    func testTheServerStaysOffWhenTurnedOffWhileTheTokenIsRead() async throws {
+        let tokens = TokenBox(.found("mirroract_stored"))
+        let gate = DispatchSemaphore(value: 0)
+        tokens.gate = gate
+        addTeardownBlock { gate.signal() }
+        let controller = makeController(tokens: tokens)
+        setExperimentalFeatures(true)
+        AppSettings.shared.remoteAPIEnabled = true
+        controller.activate()
+        AppSettings.shared.remoteAPIEnabled = false
+        gate.signal()
+        try await waitUntil("the token is read") { controller.token != nil }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(controller.state, .stopped)
+        XCTAssertNil(controller.server.configuration)
     }
 
     @MainActor
@@ -167,7 +229,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         setExperimentalFeatures(true)
         AppSettings.shared.remoteAPIEnabled = true
         controller.activate()
-        let port = try await waitUntilListening(controller.server)
+        let port = try await waitUntilListening(controller)
         XCTAssertEqual(controller.token, "mirroract_stored")
         try await assertEqual(try await send("GET", "/v1", port: port, token: "mirroract_stored").status, 200)
     }
@@ -180,7 +242,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         setExperimentalFeatures(true)
         AppSettings.shared.remoteAPIEnabled = true
         controller.activate()
-        let port = try await waitUntilListening(controller.server)
+        let port = try await waitUntilListening(controller)
 
         controller.newToken()
         let fresh = try XCTUnwrap(controller.token)
@@ -207,7 +269,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         XCTAssertEqual(tokens.saved, [])
 
         controller.newToken()
-        let port = try await waitUntilListening(controller.server)
+        let port = try await waitUntilListening(controller)
         XCTAssertNil(controller.tokenProblem)
         try await assertEqual(try await send("GET", "/v1", port: port, token: try XCTUnwrap(controller.token)).status, 200)
     }
@@ -219,7 +281,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         setExperimentalFeatures(true)
         AppSettings.shared.remoteAPIEnabled = true
         controller.activate()
-        _ = try await waitUntilListening(controller.server)
+        _ = try await waitUntilListening(controller)
         controller.stopRemoteControl()
         XCTAssertFalse(AppSettings.shared.remoteAPIEnabled)
         XCTAssertEqual(controller.state, .stopped)
@@ -231,7 +293,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         setExperimentalFeatures(true)
         AppSettings.shared.remoteAPIEnabled = true
         controller.activate()
-        _ = try await waitUntilListening(controller.server)
+        _ = try await waitUntilListening(controller)
         controller.deactivate()
         XCTAssertEqual(controller.state, .stopped)
         AppSettings.shared.remoteAPIEnabled = false
@@ -255,7 +317,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         setExperimentalFeatures(true)
         AppSettings.shared.remoteAPIEnabled = true
         controller.activate()
-        let port = try await waitUntilListening(controller.server)
+        let port = try await waitUntilListening(controller)
         let token = try XCTUnwrap(controller.token)
 
         try await assertEqual(try await send("GET", "/v1/devices", port: port, token: token).status, 200)
@@ -279,6 +341,56 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         XCTAssertFalse(second.isRemotelyControlled)
     }
 
+    /// A call that ends after "Stop Remote Control" (it was cancelled, or ended anyway) does not
+    /// bring the badge back: the window has just said that remote control is off
+    @MainActor
+    func testACallThatEndsAfterTheAPIWasTurnedOffIsNotShown() async throws {
+        let session = MirrorSession(id: "usb:first", kind: .cable, deviceName: "iPhone", modelIdentifier: "iPhone14,2",
+                                    muted: true)
+        let toolbox = FakeToolbox()
+        toolbox.answer { name, _ in
+            // ends when it is cancelled, or after a while
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            return .text("\(name) done")
+        }
+        let controller = makeController(toolbox: toolbox, sessions: { [session] }, indicator: 10)
+        setExperimentalFeatures(true)
+        AppSettings.shared.remoteAPIEnabled = true
+        controller.activate()
+        let port = try await waitUntilListening(controller)
+        let token = try XCTUnwrap(controller.token)
+        let call = Task { try? await self.post("/v1/devices/usb:first/tap", port: port, json: ["x": 1, "y": 1], token: token) }
+        try await waitUntil("the call runs") { toolbox.calls.count == 1 }
+        controller.stopRemoteControl()
+        _ = await call.value
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertFalse(session.isRemotelyControlled)
+    }
+
+    // MARK: The log
+
+    /// The log keeps the reason of a failed call without the text read from the device's screen,
+    /// which the caller gets in the answer
+    func testTheLogKeepsNoTextFromTheScreen() {
+        let reason = RemoteAPIController.loggedReason
+        XCTAssertEqual(reason("2 lines match \"Code\": \"Your code is 123456\" at 10, 20; \"Code: 99\" at 30, 40. Tap one of them by its position."),
+                       "2 lines match \"…\"")
+        XCTAssertEqual(reason("No line on the screen reads or contains \"Balance\". read_text lists the text on the screen."),
+                       "No line on the screen reads or contains \"…\". read_text lists the text on the screen.")
+        XCTAssertEqual(reason("The agent on iPhone could not read the elements: element \"Secret\" is gone"),
+                       "The agent on iPhone could not read the elements")
+        XCTAssertEqual(reason("uiautomator on Pixel gave no hierarchy: <node text=\"hello"),
+                       "uiautomator on Pixel gave no hierarchy")
+        XCTAssertEqual(reason("The agent could not be started on the device:\nerror: something"),
+                       "The agent could not be started on the device:")
+        // a quote that does not end, curly quotes, and a long message
+        XCTAssertEqual(reason("No line reads \"Code: 1234"), "No line reads …")
+        XCTAssertEqual(reason("Xcode doesn’t know “Anna’s iPhone” yet."), "Xcode doesn’t know “…” yet.")
+        XCTAssertEqual(reason(String(repeating: "a", count: 300)), String(repeating: "a", count: 120) + "…")
+        XCTAssertEqual(reason("Phone is still connecting. Try again in a moment."),
+                       "Phone is still connecting. Try again in a moment.")
+    }
+
     // MARK: End to end
 
     /// The real server and the real toolbox of the app, with no device: list_devices answers over
@@ -289,7 +401,7 @@ final class RemoteAPIControllerTests: RemoteServerTestCase {
         setExperimentalFeatures(true)
         AppSettings.shared.remoteAPIEnabled = true
         controller.activate()
-        let port = try await waitUntilListening(controller.server)
+        let port = try await waitUntilListening(controller)
         let token = try XCTUnwrap(controller.token)
 
         let rest = try await send("GET", "/v1/devices", port: port, token: token)

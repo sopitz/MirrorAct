@@ -166,25 +166,31 @@ final class AppModel: ObservableObject {
     // MARK: Cable (USB)
 
     /// `activating` false: opened by the remote API, which must not take the keyboard from the
-    /// user's app or stop in a dialog on the Mac (it checks the camera access itself)
-    func openCableDevice(_ device: USBDeviceMonitor.Device, activating: Bool = true) {
+    /// user's app or stop in a dialog on the Mac (it checks the camera and microphone access
+    /// itself). `completion`, for the remote API: once the window is open, or why it is not.
+    func openCableDevice(_ device: USBDeviceMonitor.Device, activating: Bool = true,
+                         completion: ((Result<Void, Error>) -> Void)? = nil) {
         let key = "usb:\(device.id)"
         if let controller = controllers[key] {
             controller.present(activating: activating)
+            completion?(.success(()))
             return
         }
         Task {
             guard await USBCaptureSession.requestAccess() else {
                 if activating { showCameraAccessAlert() }
+                completion?(.failure(RemoteToolError(.notReady, "MirrorAct has no camera access.")))
                 return
             }
-            startCapture(device, key: key, activating: activating)
+            startCapture(device, key: key, activating: activating, completion: completion)
         }
     }
 
-    private func startCapture(_ device: USBDeviceMonitor.Device, key: String, activating: Bool) {
+    private func startCapture(_ device: USBDeviceMonitor.Device, key: String, activating: Bool,
+                              completion: ((Result<Void, Error>) -> Void)?) {
         guard let captureDevice = usb.captureDevice(for: device.id) else {
-            NSSound.beep()
+            if activating { NSSound.beep() }
+            completion?(.failure(RemoteToolError(.notFound, "\(device.name) is no longer connected.")))
             return
         }
         let session = MirrorSession(id: key, kind: .cable, deviceName: device.name,
@@ -208,6 +214,7 @@ final class AppModel: ObservableObject {
         do {
             try capture.start(device: captureDevice)
         } catch {
+            completion?(.failure(error))
             guard activating else {
                 Log.error("\(device.name) can't be opened: \(error.localizedDescription)")
                 return
@@ -223,6 +230,7 @@ final class AppModel: ObservableObject {
         let controller = MirrorWindowController(session: session)
         controllers[key] = controller
         controller.present(activating: activating)
+        completion?(.success(()))
 
         if session.modelIdentifier == nil {
             Task.detached {
@@ -303,7 +311,7 @@ final class AppModel: ObservableObject {
             alert.runModal()
             return
         case .offline:
-            NSSound.beep()
+            if activating { NSSound.beep() }
             return
         }
         guard device.info != nil else {
@@ -454,10 +462,11 @@ final class AppModel: ObservableObject {
         controllers.values.map(\.session).sorted { $0.id < $1.id }
     }
 
-    /// Closes the mirror window of a session the way its close button does; false if none is open
+    /// Closes the mirror window of `session` the way its close button does; false if it is
+    /// closed already. Another window of the same device, opened since, stays open.
     @discardableResult
-    func closeMirror(sessionID: String) -> Bool {
-        guard let controller = controllers[sessionID] else { return false }
+    func closeMirror(_ session: MirrorSession) -> Bool {
+        guard let controller = controllers[session.id], controller.session === session else { return false }
         controller.close()
         return true
     }

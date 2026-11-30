@@ -50,6 +50,8 @@ struct RemoteTokenStore {
         case unreadable
     }
 
+    /// May wait while macOS asks the user for the keychain item; the controller calls it on
+    /// another thread than the main one
     var load: () -> Lookup
     /// false = the keychain did not take the token
     var save: (_ token: String) -> Bool

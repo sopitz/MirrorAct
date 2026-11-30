@@ -12,6 +12,10 @@ protocol DeviceControl: AnyObject {
 
     /// Android: always ready; iPhone: only after start() (agent on the device)
     var state: ControlState { get }
+    /// Why the last automatic start failed. It falls back to `.off` without a word (the window
+    /// offers its Control button), but the remote API, which may be waiting for that start,
+    /// tells its caller. nil once control is started or turned off again (default: nil).
+    var quietStartFailure: String? { get }
     /// can be turned on and off (menu "Control Device"); false = always on while connected
     var startsOnDemand: Bool { get }
     /// on the main thread
@@ -39,6 +43,7 @@ protocol DeviceControl: AnyObject {
 extension DeviceControl {
     func glyph(for button: DeviceButton) -> DeviceButton.Glyph { DeviceButton.Glyph(symbol: button.symbol) }
     var state: ControlState { .ready }
+    var quietStartFailure: String? { nil }
     var startsOnDemand: Bool { true }
     var onStateChange: ((ControlState) -> Void)? {
         get { nil }

@@ -26,6 +26,10 @@ final class DeviceToolbox: RemoteToolbox {
     var openLimit: TimeInterval = 30
     /// The longest text type_text takes: the agent on an iPhone types 60 characters a second
     static let longestText = 1000
+    /// Set by `RemoteAPIController` while the remote API is off. Turning it off cancels the calls
+    /// under way a moment later, once the server has closed their connections; until then, and
+    /// for any call that is not cancelled, this keeps them from playing more input.
+    var isStopped = false
 
     init(host: RemoteDeviceHost) {
         self.host = host
@@ -179,6 +183,11 @@ final class DeviceToolbox: RemoteToolbox {
             case let .failed(message):
                 throw RemoteToolError(.notReady, "\(session.deviceName) cannot be controlled: \(message)")
             case .off:
+                // the automatic start after the window opened failed: say why, as a start of
+                // the API's own would
+                if let reason = control.quietStartFailure {
+                    throw RemoteToolError(.notReady, "\(session.deviceName) cannot be controlled: \(reason)")
+                }
                 throw RemoteToolError(.notReady, "Control of \(session.deviceName) was turned off.")
             case .starting:
                 break
@@ -198,21 +207,66 @@ final class DeviceToolbox: RemoteToolbox {
         return lane
     }
 
-    /// Plays input and notes when it ended, for the next picture
+    /// Runs `work` in the lane of the session once the calls before it are done. By then the
+    /// window may have been closed, the device may have gone away, or its control may be another
+    /// one than the call fetched before: it checks again (`requireCurrent`) and acts on nothing
+    /// that is no longer the session's own.
+    func inLane<T>(_ session: MirrorSession, with control: DeviceControl? = nil,
+                   _ work: @MainActor () async throws -> T) async throws -> T {
+        try await lane(session).run {
+            try requireCurrent(session, control: control)
+            return try await work()
+        }
+    }
+
+    /// The API is on, the session's window is still open and shows a picture, and, if given,
+    /// `control` is still the session's control and ready
+    func requireCurrent(_ session: MirrorSession, control: DeviceControl?) throws {
+        guard !isStopped else {
+            throw RemoteToolError(.notReady, "Remote control was turned off in MirrorAct.")
+        }
+        guard host.sessions.contains(where: { $0 === session }) else {
+            throw RemoteToolError(.notReady, "The window of \(session.deviceName) was closed.")
+        }
+        try requireLive(session)
+        guard let control else { return }
+        guard session.control === control else {
+            throw RemoteToolError(.notReady, "\(session.deviceName) lost its connection.")
+        }
+        switch control.state {
+        case .ready:
+            return
+        case let .failed(message):
+            throw RemoteToolError(.notReady, "\(session.deviceName) cannot be controlled: \(message)")
+        case .off, .starting:
+            throw RemoteToolError(.notReady, "Control of \(session.deviceName) was turned off.")
+        }
+    }
+
+    /// Plays input and notes when it ended, for the next picture. Plays nothing once the call is
+    /// cancelled or the session or its control is no longer the one it was.
     func play(_ input: DeviceInput, on session: MirrorSession, with control: DeviceControl) async throws {
+        try Task.checkCancellation()
+        try requireCurrent(session, control: control)
         defer { inputEnds[session.id] = MirrorRecorder.now }
         do {
             try await control.perform(input)
         } catch let error as RemoteToolError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            throw RemoteToolError(.failed, "\(session.deviceName): \(error.localizedDescription)")
+            throw RemoteToolError(.failed, "The input on \(session.deviceName) failed: \(error.localizedDescription)")
         }
     }
 
-    /// The device's picture once it shows the result of the last input (`RemoteScreen.settledFrame`)
+    /// The device's picture once it shows the result of the last input (`RemoteScreen.settledFrame`),
+    /// if the call is still wanted and the window still open after the wait
     func settledFrame(of session: MirrorSession) async throws -> CVPixelBuffer {
-        guard let frame = await RemoteScreen.settledFrame(of: session.sink, after: inputEnds[session.id]) else {
+        let frame = await RemoteScreen.settledFrame(of: session.sink, after: inputEnds[session.id])
+        try Task.checkCancellation()
+        try requireCurrent(session, control: nil)
+        guard let frame else {
             throw RemoteToolError(.notReady, "\(session.deviceName) has not sent a picture yet.")
         }
         return frame
@@ -276,7 +330,9 @@ final class DeviceToolbox: RemoteToolbox {
         case nil: control = "none"
         case .ready?: control = "ready"
         case .starting?: control = "starting"
-        case .off?: control = "off"
+        case .off?:
+            control = "off"
+            if let reason = session.control?.quietStartFailure { json["controlMessage"] = .string(reason) }
         case let .failed(message)?:
             control = "failed"
             json["controlMessage"] = .string(message)
@@ -310,7 +366,7 @@ final class DeviceToolbox: RemoteToolbox {
             case let .disconnected(reason):
                 // the device is back while its window still shows that it went away: open it anew
                 if let device = host.connectedDevices.first(where: { $0.id == session.id && $0.blocker == nil }) {
-                    await lane(session).run { self.host.close(session) }
+                    try await lane(session).run { self.host.close(session) }
                     forget(session.id)
                     return try await open(device)
                 }
@@ -326,7 +382,7 @@ final class DeviceToolbox: RemoteToolbox {
         if let blocker = device.blocker {
             throw RemoteToolError(.notReady, "\(device.name) cannot be opened: \(blocker).")
         }
-        try host.open(device)
+        try await host.open(device)
         return opened(try await waitUntilLive(id: device.id, name: device.name), already: false)
     }
 
@@ -367,7 +423,7 @@ final class DeviceToolbox: RemoteToolbox {
         switch try target(arguments.string("device")) {
         case let .session(session):
             // input that is under way finishes first
-            await lane(session).run { self.host.close(session) }
+            try await lane(session).run { self.host.close(session) }
             forget(session.id)
             return .text("Closed \(session.deviceName).", structured: ["device": .string(session.id), "closed": true])
         case let .available(device):
@@ -375,8 +431,10 @@ final class DeviceToolbox: RemoteToolbox {
         }
     }
 
+    /// The window of `id` is closed. Its lane stays while calls still wait in it: a new lane
+    /// would let a call on the device's next window run beside them.
     private func forget(_ id: String) {
-        lanes[id] = nil
+        if lanes[id]?.isIdle == true { lanes[id] = nil }
         inputEnds[id] = nil
     }
 
@@ -427,7 +485,12 @@ final class RemoteDeviceLane {
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
-    func run<T>(_ work: @MainActor () async throws -> T) async rethrows -> T {
+    /// No call runs or waits
+    var isIdle: Bool { !busy }
+
+    /// Runs `work` once the calls before it are done. A call that was cancelled while it waited
+    /// (its client went away, the API was turned off) does nothing and throws `CancellationError`.
+    func run<T>(_ work: @MainActor () async throws -> T) async throws -> T {
         if busy {
             await withCheckedContinuation { waiting.append($0) }
         } else {
@@ -437,6 +500,7 @@ final class RemoteDeviceLane {
         defer {
             if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
         }
+        try Task.checkCancellation()
         return try await work()
     }
 }
