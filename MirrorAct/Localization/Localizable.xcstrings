@@ -6853,6 +6853,54 @@
           }
         }
       }
+    },
+    "Remote control" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fernsteuerung"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "远程控制"
+          }
+        }
+      }
+    },
+    "Stop Remote Control" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fernsteuerung beenden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "停止远程控制"
+          }
+        }
+      }
+    },
+    "Remote control is off – Settings → Remote turns it on again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fernsteuerung aus – unter Einstellungen → Fernsteuerung wieder einschalten"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "远程控制已关闭 — 可在“设置”→“远程控制”中重新开启"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

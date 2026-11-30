@@ -459,13 +459,28 @@ struct StylePanel: View {
     }
 }
 
-/// short notices at the bottom of the device ("saved" …); lets clicks through
+/// short notices at the bottom of the device ("saved" …), and above them, while a program acts
+/// on the device through the remote API, a small badge that says so; lets clicks through
 struct MirrorHUD: View {
     @ObservedObject var session: MirrorSession
 
     var body: some View {
-        VStack {
+        VStack(spacing: 6) {
             Spacer()
+            if session.isRemotelyControlled {
+                Label {
+                    Text("Remote control")
+                } icon: {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .foregroundStyle(Color.accentColor)
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(.regularMaterial))
+                .environment(\.colorScheme, .dark)
+                .transition(.opacity)
+            }
             if let toast = session.toast {
                 Text(toast)
                     .font(.system(size: 12, weight: .medium))
@@ -479,6 +494,7 @@ struct MirrorHUD: View {
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity)
         .animation(.easeOut(duration: 0.2), value: session.toast)
+        .animation(.easeOut(duration: 0.2), value: session.isRemotelyControlled)
     }
 }
 

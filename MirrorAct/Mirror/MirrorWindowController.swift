@@ -272,6 +272,13 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             }
             menu.addItem(.separator())
         }
+        // only while the remote API runs (Settings → Remote, experimental)
+        if settings.remoteAPIActive {
+            menu.addItem(ActionMenuItem(String(localized: "Stop Remote Control")) { [weak self] in
+                self?.stopRemoteControl()
+            })
+            menu.addItem(.separator())
+        }
         menu.addItem(ActionMenuItem(String(localized: "Sound"), state: !session.muted) { [weak self] in
             guard let self else { return }
             self.session.muted.toggle()
@@ -322,6 +329,13 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         }
         menu.addItem(ActionMenuItem(String(localized: "Close Window"), key: "w", a.close))
         return menu
+    }
+
+    /// "Stop Remote Control" (Device menu and context menu): turns the remote API off, for every
+    /// device, and says in the window how to turn it on again
+    func stopRemoteControl() {
+        RemoteAPIController.shared.stopRemoteControl()
+        session.showToast(String(localized: "Remote control is off – Settings → Remote turns it on again"), seconds: 4)
     }
 
     /// The context menu's items for the text on the screen, those the setting "Experimental

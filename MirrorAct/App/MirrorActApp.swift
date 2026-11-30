@@ -113,6 +113,14 @@ struct MirrorCommands: Commands {
             }
             Button("Control Device") { mirror?.toggleControl() }
                 .keyboardShortcut("c", modifiers: [.command, .option])
+            // only while the remote API runs (Settings → Remote, experimental)
+            if settings.remoteAPIActive {
+                Button("Stop Remote Control") {
+                    MainActor.assumeIsolated {
+                        if let mirror { mirror.stopRemoteControl() } else { RemoteAPIController.shared.stopRemoteControl() }
+                    }
+                }
+            }
             Divider()
             Button("Larger") { mirror?.zoomIn() }
                 .keyboardShortcut("+")
