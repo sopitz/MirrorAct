@@ -104,19 +104,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MirrorAct ist als AirPlay-Empfänger für die Bildschirmsynchronisierung erreichbar und kann mit einem Sprachmodell auf einem Computer im lokalen Netzwerk übersetzen."
+            "value" : "MirrorAct ist als AirPlay-Empfänger für die Bildschirmsynchronisierung erreichbar und kann mit einem Sprachmodell auf einem Computer im lokalen Netzwerk übersetzen. Ist die Fernsteuerung eingeschaltet, können andere Geräte im Netzwerk die gespiegelten Geräte bedienen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "MirrorAct can be reached as an AirPlay receiver for Screen Mirroring and can translate with a language model on a computer in the local network."
+            "value" : "MirrorAct can be reached as an AirPlay receiver for Screen Mirroring and can translate with a language model on a computer in the local network. When its remote API is turned on, other devices in the network can control the mirrored devices."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "本地网络中的设备可通过 AirPlay 连接到 MirrorAct 进行屏幕镜像。MirrorAct 也可使用本地网络中其他电脑上的语言模型进行翻译。"
+            "state" : "needs_review",
+            "value" : "本地网络中的设备可通过 AirPlay 连接到 MirrorAct 进行屏幕镜像。MirrorAct 也可使用本地网络中其他电脑上的语言模型进行翻译。开启远程控制后，网络中的其他设备可以控制镜像的设备。"
           }
         }
       }
