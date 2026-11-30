@@ -22,6 +22,7 @@ final class RemoteFakeControl: @preconcurrency DeviceControl {
         didSet { if state != oldValue { onStateChange?(state) } }
     }
     var onStateChange: ((ControlState) -> Void)?
+    var quietStartFailure: String?
     /// what start() leads to, for the tests of starting control
     var onStart: (() -> Void)?
     var takesKeys = true
@@ -503,6 +504,35 @@ final class RemoteToolboxTests: XCTestCase {
         toolbox.controlStartLimit = 0.3
         let error = await failure("tap", ["x": 1, "y": 1])
         XCTAssertEqual(error?.kind, .timeout)
+    }
+
+    /// The window started the control by itself when it opened, and that failed: it falls back
+    /// to off without a word, but the call that waited for it gets the reason
+    func testAFailedAutomaticStartGivesItsReason() async throws {
+        let fake = RemoteFakeControl(state: .starting)
+        try addSession(control: fake)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            fake.quietStartFailure = "Unlock the device and try again."
+            fake.state = .off
+        }
+        let error = await failure("tap", ["x": 1, "y": 1])
+        XCTAssertEqual(error?.kind, .notReady)
+        XCTAssertTrue(error?.message.contains("Unlock the device and try again.") == true, error?.message ?? "")
+        XCTAssertEqual(fake.starts, 0)
+        let devices = try await toolbox.call("list_devices", arguments: [:]).structured?["devices"]?.arrayValue
+        XCTAssertEqual(devices?.first?["control"], "off")
+        XCTAssertEqual(devices?.first?["controlMessage"], "Unlock the device and try again.")
+
+        // turned off by the user while a call waits: no reason to give
+        fake.quietStartFailure = nil
+        fake.state = .starting
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            fake.state = .off
+        }
+        let off = await failure("tap", ["x": 1, "y": 1])
+        XCTAssertEqual(off?.message, "Control of Phone usb:phone was turned off.")
     }
 
     func testADeviceWithoutControlIsNotReady() async throws {

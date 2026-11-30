@@ -183,6 +183,11 @@ final class DeviceToolbox: RemoteToolbox {
             case let .failed(message):
                 throw RemoteToolError(.notReady, "\(session.deviceName) cannot be controlled: \(message)")
             case .off:
+                // the automatic start after the window opened failed: say why, as a start of
+                // the API's own would
+                if let reason = control.quietStartFailure {
+                    throw RemoteToolError(.notReady, "\(session.deviceName) cannot be controlled: \(reason)")
+                }
                 throw RemoteToolError(.notReady, "Control of \(session.deviceName) was turned off.")
             case .starting:
                 break
@@ -325,7 +330,9 @@ final class DeviceToolbox: RemoteToolbox {
         case nil: control = "none"
         case .ready?: control = "ready"
         case .starting?: control = "starting"
-        case .off?: control = "off"
+        case .off?:
+            control = "off"
+            if let reason = session.control?.quietStartFailure { json["controlMessage"] = .string(reason) }
         case let .failed(message)?:
             control = "failed"
             json["controlMessage"] = .string(message)

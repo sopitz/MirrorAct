@@ -21,6 +21,8 @@ final class IOSControl: @preconcurrency DeviceControl {
         didSet { if state != oldValue { onStateChange?(state) } }
     }
     var onStateChange: ((ControlState) -> Void)?
+    /// why the last automatic start failed (the remote API tells its caller)
+    private(set) var quietStartFailure: String?
 
     private weak var session: MirrorSession?
     private let worker = ControlWorker()
@@ -106,6 +108,7 @@ final class IOSControl: @preconcurrency DeviceControl {
     private func begin(automatic: Bool) {
         guard !isActive else { return }
         let name = session?.deviceName ?? ""
+        quietStartFailure = nil
         state = .starting
         worker.start(deviceName: name, launch: { [weak self] udid, testRun, onOutput in
             // runs on the main thread
@@ -128,6 +131,7 @@ final class IOSControl: @preconcurrency DeviceControl {
                     Log.error("Control\(automatic ? " (automatic start)" : ""): \(error.localizedDescription)")
                     self.releaseAgent()
                     // automatic: quietly fall back to the "Control" button; clicking it says what is missing
+                    if automatic { self.quietStartFailure = error.localizedDescription }
                     self.state = automatic ? .off : .failed(error.localizedDescription)
                 }
             }
@@ -139,6 +143,7 @@ final class IOSControl: @preconcurrency DeviceControl {
         releaseAgent()
         touchPath = []
         scrollPath = []
+        quietStartFailure = nil
         state = .off
     }
 
