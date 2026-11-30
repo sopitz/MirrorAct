@@ -140,6 +140,27 @@ final class RemoteControlIndicatorTests: XCTestCase {
         XCTAssertNil(controller.session.toast)
     }
 
+    /// The remote API started the control, and then the user worked with the device in the
+    /// window: when the control is lost later, the user sees why in an alert, as before
+    func testAFailureAfterTheUserUsedTheControlIsAnAlertAgain() {
+        let (controller, control, alerts) = failingWindow("unused")
+        let session = controller.session
+        session.controlStartedRemotely = true
+        control.state = .ready
+        settle()
+        controller.actions.press(.home)
+        XCTAssertEqual(control.pressed, [.home])
+        XCTAssertFalse(session.controlStartedRemotely)
+        control.state = .failed("Control was interrupted: the agent on the device stopped")
+        settle()
+        XCTAssertEqual(alerts().map(\.informativeText), ["Control was interrupted: the agent on the device stopped"])
+
+        // any input in the window counts
+        session.controlStartedRemotely = true
+        controller.userActsOnControl()
+        XCTAssertFalse(session.controlStartedRemotely)
+    }
+
     /// The toolbox marks the start as its own before it starts the control
     func testTheToolboxMarksTheStartAsRemote() async throws {
         let (controller, control, alerts) = failingWindow("Turn on Developer Mode on the device.")

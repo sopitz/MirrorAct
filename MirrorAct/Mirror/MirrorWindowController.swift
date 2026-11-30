@@ -68,7 +68,10 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             toggleRecording: { [weak self] in self?.session.toggleRecording() },
             disconnect: { AppModel.shared.disconnectWireless() },
             toggleControl: { [weak self] in self?.toggleControl() },
-            press: { [weak self] button in self?.session.control?.press(button) },
+            press: { [weak self] button in
+                self?.userActsOnControl()
+                self?.session.control?.press(button)
+            },
             copyText: { [weak self] in self?.session.copyText() },
             toggleTranslation: { [weak self] in self?.session.toggleTranslation() })
 
@@ -568,38 +571,53 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         // from now on it is the user's control: a failure is shown as an alert again
-        session.controlStartedRemotely = false
+        userActsOnControl()
         switch session.controlState {
         case .ready, .starting: control.stop()
         default: control.start()
         }
     }
 
+    /// The user works with the device in the window: from now on a failure of its control is
+    /// theirs, shown as an alert again (`MirrorSession.controlStartedRemotely`), also when the
+    /// remote API started the control
+    func userActsOnControl() {
+        session.controlStartedRemotely = false
+    }
+
     private func controlStateChanged(_ state: ControlState?) {
         let ready = state == .ready
         frameView.onTouch = ready ? { [weak self] phase, point in
             guard let self, let target = self.devicePoint(point) else { return }
+            self.userActsOnControl()
             self.session.control?.touch(phase, at: target)
         } : nil
         frameView.onScroll = ready ? { [weak self] event, point in
             guard let self, let target = self.devicePoint(point) else { return }
+            self.userActsOnControl()
             self.session.control?.scroll(at: target, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                                          precise: event.hasPreciseScrollingDeltas)
         } : nil
-        frameView.onMiddleClick = ready ? { [weak self] in self?.session.control?.press(.home) } : nil
+        frameView.onMiddleClick = ready ? { [weak self] in
+            self?.userActsOnControl()
+            self?.session.control?.press(.home)
+        } : nil
         frameView.onKey = ready ? { [weak self] event in
             guard let self else { return false }
             if self.presentation != nil, event.keyCode == 53 {   // Esc ends the presentation
                 if event.type == .keyDown { self.exitPresentation(reshow: true) }
                 return true
             }
-            return self.session.control?.key(event) ?? false
+            let taken = self.session.control?.key(event) ?? false
+            if taken { self.userActsOnControl() }
+            return taken
         } : nil
         frameView.onPaste = ready ? { [weak self] in
             guard let text = NSPasteboard.general.string(forType: .string) else {
                 NSSound.beep()
                 return
             }
+            self?.userActsOnControl()
             self?.session.control?.paste(text)
         } : nil
         if ready, let window = presentation ?? window, window.isKeyWindow {
