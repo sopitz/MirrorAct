@@ -729,9 +729,12 @@ private final class ControlWorker: @unchecked Sendable {
     }
 
     /// The longest the agent may take for the accessibility tree. The window's mouse and
-    /// keyboard wait behind it on this queue, so it is sent once, without a retry, and given up
-    /// after this long, while a heavy screen (a long web page) still fits.
+    /// keyboard wait behind it on this queue, so it is given up after this long, while a heavy
+    /// screen (a long web page) still fits, and not sent again after a timeout.
     static let sourceTimeout: Double = 30
+    /// A request that fails sooner than this did not time out: the keep-alive connection had
+    /// closed in the meantime, and the tree is asked for once more on a new one
+    static let staleConnectionFailure: TimeInterval = 2
 
     /// Attributes of the accessibility tree the remote API does not use: left out, they cost the
     /// agent nothing to work out (`frame` is the same as `rect`, as text)
@@ -760,9 +763,16 @@ private final class ControlWorker: @unchecked Sendable {
             let locked = try connection.request("GET", "/wda/locked") as? Bool ?? false
             try connection.request("POST", locked ? "/wda/unlock" : "/wda/lock")
         case .source:
-            let tree = try connection.request(
-                "GET", "/session/\(session)/source?format=json&excluded_attributes=\(Self.unusedSourceAttributes)",
-                timeout: Self.sourceTimeout, retry: false)
+            let path = "/session/\(session)/source?format=json&excluded_attributes=\(Self.unusedSourceAttributes)"
+            let started = Date()
+            let tree: Any?
+            do {
+                tree = try connection.request("GET", path, timeout: Self.sourceTimeout, retry: false)
+            } catch where !(error is AgentConnection.AgentError)
+                && Date().timeIntervalSince(started) < Self.staleConnectionFailure {
+                // the failed request closed the connection; this one opens a new one
+                tree = try connection.request("GET", path, timeout: Self.sourceTimeout, retry: false)
+            }
             // the screen in points (portrait) that the agent reported when the session opened
             return ["tree": tree.flatMap(JSONValue.init(any:)) ?? .null,
                     "screenWidth": .number(screen.width), "screenHeight": .number(screen.height)]
