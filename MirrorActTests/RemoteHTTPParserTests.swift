@@ -96,6 +96,35 @@ final class RemoteHTTPParserTests: XCTestCase {
 
     func testEmptyLinesBeforeARequestAreSkipped() throws {
         XCTAssertEqual(try request("\r\n\r\nGET /a HTTP/1.1\r\nHost: x\r\n\r\n").path, "/a")
+        // two before every request, not two in all
+        var parser = RemoteHTTPParser()
+        parser.append(Data("\r\nGET /a HTTP/1.1\r\nHost: x\r\n\r\n\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n".utf8))
+        guard case let .request(first) = parser.next(), case let .request(second) = parser.next() else {
+            return XCTFail("two requests expected")
+        }
+        XCTAssertEqual([first.path, second.path], ["/a", "/b"])
+    }
+
+    func testMoreThanTwoEmptyLinesAre400() {
+        XCTAssertEqual(failureStatus("\r\n\r\n\r\nGET /a HTTP/1.1\r\nHost: x\r\n\r\n"), 400)
+        // also when they come one at a time
+        var parser = RemoteHTTPParser()
+        for _ in 0..<2 {
+            parser.append(Data("\r\n".utf8))
+            guard case .needMore = parser.next() else { return XCTFail("two empty lines are taken") }
+        }
+        parser.append(Data("\r\n".utf8))
+        guard case let .failure(failure) = parser.next() else { return XCTFail("the third is refused") }
+        XCTAssertEqual(failure.status, 400)
+    }
+
+    func testAStreamOfEmptyLinesIsRefusedAtOnce() {
+        var parser = RemoteHTTPParser()
+        parser.append(Data(String(repeating: "\r\n", count: 512 * 1024).utf8))
+        let started = Date()
+        guard case let .failure(failure) = parser.next() else { return XCTFail("refused") }
+        XCTAssertEqual(failure.status, 400)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5)
     }
 
     func testMalformedRequestsAreRefusedWith400() {

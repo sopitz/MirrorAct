@@ -159,6 +159,9 @@ struct RemoteHTTPParser {
     let maxBodyBytes: Int
     /// Most header lines
     let maxHeaderCount = 100
+    /// Most empty lines before a request line. RFC 9112 (2.2) asks a server to ignore at least
+    /// one; more is no client's habit, and a stream of them would only keep the server busy.
+    let maxEmptyLines = 2
 
     private var buffer: [UInt8] = []
     /// how far the buffer has been searched for the end of the head
@@ -167,6 +170,8 @@ struct RemoteHTTPParser {
     private var pending: Head?
     private var continueSent = false
     private var failed: Failure?
+    /// empty lines skipped since the last request line
+    private var emptyLines = 0
 
     private struct Head {
         var request: RemoteHTTPRequest
@@ -191,11 +196,7 @@ struct RemoteHTTPParser {
     mutating func next() -> Step {
         if let failed { return .failure(failed) }
         if pending == nil {
-            // A client may send an empty line or two between requests (RFC 9112, 2.2)
-            while buffer.count >= 2, buffer[0] == 13, buffer[1] == 10 {
-                buffer.removeFirst(2)
-                scanned = 0
-            }
+            if let failure = skipEmptyLines() { return failure }
             guard let end = headEnd() else {
                 if buffer.count > maxHeaderBytes {
                     return fail(431, "The request line and headers are longer than \(maxHeaderBytes) bytes.")
@@ -209,6 +210,7 @@ struct RemoteHTTPParser {
             buffer.removeFirst(end)
             scanned = 0
             continueSent = false
+            emptyLines = 0
             switch Self.parseHead(headBytes, maxBodyBytes: maxBodyBytes, maxHeaderCount: maxHeaderCount) {
             case let .success(head): pending = head
             case let .failure(failure): return fail(failure.status, failure.message)
@@ -230,6 +232,23 @@ struct RemoteHTTPParser {
         let failure = Failure(status: status, message: message)
         failed = failure
         return .failure(failure)
+    }
+
+    /// Drops the empty lines a client may send before a request line (RFC 9112, 2.2), all of
+    /// them at once; more than `maxEmptyLines` since the last request are refused
+    private mutating func skipEmptyLines() -> Step? {
+        var count = 0
+        while 2 * count + 1 < buffer.count, buffer[2 * count] == 13, buffer[2 * count + 1] == 10 {
+            count += 1
+            if emptyLines + count > maxEmptyLines {
+                return fail(400, "More than \(maxEmptyLines) empty lines came before the request line.")
+            }
+        }
+        guard count > 0 else { return nil }
+        emptyLines += count
+        buffer.removeFirst(2 * count)
+        scanned = 0
+        return nil
     }
 
     /// The index just after the "\r\n\r\n" that ends the head, searching only what was not
