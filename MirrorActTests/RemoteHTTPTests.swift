@@ -291,14 +291,37 @@ final class RemoteHTTPTests: RemoteServerTestCase {
     }
 
     @MainActor
-    func testAChunkedBodyIs411() async throws {
-        let (_, _, port) = try await startServer()
+    func testAChunkedBodyIsRead() async throws {
+        let (_, toolbox, port) = try await startServer()
+        let connection = RawHTTPConnection(port: port)
+        try await connection.open()
+        // as a tunnel forwards a body whose length it does not know
+        func chunk(_ text: String) -> String { String(text.utf8.count, radix: 16) + "\r\n" + text + "\r\n" }
+        try await connection.send("POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n"
+            + "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+            + chunk(#"{"jsonrpc":"2.0","id":7,""#))
+        try await connection.send(chunk(#"method":"ping"}"#) + "0\r\n\r\n")
+        let reply = try await connection.readResponse()
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertEqual(reply.json, ["jsonrpc": "2.0", "id": 7, "result": [:]])
+        // and the connection goes on
+        try await connection.send("POST /v1/devices/x/type HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n"
+            + "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n" + chunk(#"{"text":"hi"}"#) + "0\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 200)
+        XCTAssertEqual(toolbox.calls, [.init(name: "type_text", arguments: ["device": "x", "text": "hi"])])
+        XCTAssertFalse(connection.closedByServer)
+    }
+
+    @MainActor
+    func testAChunkedBodyWithAContentLengthIs400() async throws {
+        let (_, toolbox, port) = try await startServer()
         let connection = RawHTTPConnection(port: port)
         try await connection.open()
         try await connection.send("POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(Self.token)\r\n"
-            + "Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n")
-        try await assertEqual(try await connection.readResponse().status, 411)
+            + "Content-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+        try await assertEqual(try await connection.readResponse().status, 400)
         try await connection.waitUntilClosed()
+        XCTAssertTrue(toolbox.calls.isEmpty)
     }
 
     @MainActor

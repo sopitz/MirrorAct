@@ -2,10 +2,11 @@
 import Foundation
 
 // The HTTP/1.1 messages of the remote API: what the server reads off a connection and what it
-// writes back. Only the part of HTTP the API needs: requests with a Content-Length body, answers
-// with a Content-Length body, keep-alive. No chunked bodies, no pipelining in parallel, no
-// upgrades. The intended clients (curl, scripts, URLSession, MCP clients) need nothing more, and
-// whatever the server does not read cannot go wrong in it.
+// writes back. Only the part of HTTP the API needs: requests with a Content-Length or a chunked
+// body (tunnels such as cloudflared and `tailscale serve` forward a body of unknown length
+// chunked), answers with a Content-Length body, keep-alive. No other transfer codings, no
+// pipelining in parallel, no upgrades. The intended clients (curl, scripts, URLSession, MCP
+// clients) need nothing more, and whatever the server does not read cannot go wrong in it.
 
 /// A request as the server read it, with the path and the query already decoded
 struct RemoteHTTPRequest: Sendable {
@@ -155,13 +156,17 @@ struct RemoteHTTPParser {
 
     /// Most bytes of the request line and the headers together
     let maxHeaderBytes: Int
-    /// Most bytes of a body
+    /// Most bytes of a body, also of a chunked one once decoded
     let maxBodyBytes: Int
     /// Most header lines
     let maxHeaderCount = 100
     /// Most empty lines before a request line. RFC 9112 (2.2) asks a server to ignore at least
     /// one; more is no client's habit, and a stream of them would only keep the server busy.
     let maxEmptyLines = 2
+    /// Most bytes of a chunk's size line, extensions included
+    let maxChunkLineBytes = 1024
+    /// Most bytes of the trailer section after the last chunk (its fields are dropped)
+    let maxTrailerBytes = 4096
 
     private var buffer: [UInt8] = []
     /// how far the buffer has been searched for the end of the head
@@ -176,7 +181,29 @@ struct RemoteHTTPParser {
     private struct Head {
         var request: RemoteHTTPRequest
         var contentLength: Int
+        /// set when the body comes chunked: how far its decoding is
+        var chunked: ChunkedBody?
         var expectsContinue: Bool
+    }
+
+    /// Where the decoding of a chunked body stands (RFC 9112, 7.1)
+    private struct ChunkedBody {
+        enum Phase {
+            /// the size line of the next chunk
+            case size
+            /// this many bytes of a chunk's data are still to come
+            case data(Int)
+            /// the CRLF after a chunk's data
+            case dataEnd
+            /// the trailer section after the last chunk, up to an empty line
+            case trailer
+        }
+
+        var phase = Phase.size
+        var body = Data()
+        /// bytes of the body on the wire so far, its framing included
+        var wireBytes = 0
+        var trailerBytes = 0
     }
 
     init(maxHeaderBytes: Int = 32 * 1024, maxBodyBytes: Int = 1024 * 1024) {
@@ -217,15 +244,20 @@ struct RemoteHTTPParser {
             }
         }
         guard var head = pending else { return .needMore(sendContinue: false) }
+        if head.chunked != nil { return nextChunked() }
         guard buffer.count >= head.contentLength else {
-            let sendContinue = head.expectsContinue && !continueSent
-            continueSent = true
-            return .needMore(sendContinue: sendContinue)
+            return needMore(expectsContinue: head.expectsContinue)
         }
         head.request.body = Data(buffer[0..<head.contentLength])
         buffer.removeFirst(head.contentLength)
         pending = nil
         return .request(head.request)
+    }
+
+    private mutating func needMore(expectsContinue: Bool) -> Step {
+        let sendContinue = expectsContinue && !continueSent
+        continueSent = true
+        return .needMore(sendContinue: sendContinue)
     }
 
     private mutating func fail(_ status: Int, _ message: String) -> Step {
@@ -264,6 +296,173 @@ struct RemoteHTTPParser {
         }
         scanned = limit
         return nil
+    }
+
+    // MARK: Chunked body
+
+    private enum ChunkOutcome {
+        case needMore
+        case done
+        case failure(Int, String)
+    }
+
+    /// Decodes what has arrived of a chunked body and takes it from the buffer; the request once
+    /// the last chunk and the trailer section are in
+    private mutating func nextChunked() -> Step {
+        guard var head = pending, var chunked = head.chunked else { return .needMore(sendContinue: false) }
+        var position = 0
+        let outcome = decodeChunks(&chunked, position: &position)
+        buffer.removeFirst(position)
+        chunked.wireBytes += position
+        switch outcome {
+        case let .failure(status, message):
+            return fail(status, message)
+        case .needMore:
+            head.chunked = chunked
+            pending = head
+            return needMore(expectsContinue: head.expectsContinue)
+        case .done:
+            head.request.body = chunked.body
+            pending = nil
+            return .request(head.request)
+        }
+    }
+
+    /// Reads chunks from `position` on: hex sizes, a CRLF after every line and after every
+    /// chunk's data, extensions ignored, trailer fields dropped, the decoded body no larger than
+    /// `maxBodyBytes`. Anything else is refused: two programs that read the same bytes
+    /// differently are how a request gets smuggled past one of them. The framing may not take
+    /// much more room than the body either, so that a client cannot send endless tiny chunks.
+    private func decodeChunks(_ chunked: inout ChunkedBody, position: inout Int) -> ChunkOutcome {
+        let wireLimit = 2 * maxBodyBytes + maxHeaderBytes
+        while true {
+            if chunked.wireBytes + position > wireLimit {
+                return .failure(413, "The chunked body takes more than \(wireLimit) bytes with its framing.")
+            }
+            switch chunked.phase {
+            case .size:
+                switch line(from: position, limit: maxChunkLineBytes) {
+                case .incomplete:
+                    return .needMore
+                case .tooLong:
+                    return .failure(400, "A chunk size line is longer than \(maxChunkLineBytes) bytes.")
+                case .malformed:
+                    return .failure(400, "A chunk size line contains a stray CR, LF or NUL.")
+                case let .complete(end):
+                    guard let size = Self.chunkSize(buffer[position..<end]) else {
+                        return .failure(400, "A chunk size is not a hexadecimal number.")
+                    }
+                    position = end + 2
+                    if size == 0 {
+                        chunked.phase = .trailer
+                    } else if size > maxBodyBytes - chunked.body.count {
+                        return .failure(413, "The body is larger than \(maxBodyBytes) bytes.")
+                    } else {
+                        chunked.phase = .data(size)
+                    }
+                }
+            case let .data(remaining):
+                let available = min(remaining, buffer.count - position)
+                guard available > 0 else { return .needMore }
+                chunked.body.append(contentsOf: buffer[position..<(position + available)])
+                position += available
+                chunked.phase = available == remaining ? .dataEnd : .data(remaining - available)
+            case .dataEnd:
+                guard buffer.count - position >= 2 else { return .needMore }
+                guard buffer[position] == 13, buffer[position + 1] == 10 else {
+                    return .failure(400, "The data of a chunk is not followed by CRLF.")
+                }
+                position += 2
+                chunked.phase = .size
+            case .trailer:
+                switch line(from: position, limit: maxTrailerBytes - chunked.trailerBytes) {
+                case .incomplete:
+                    return .needMore
+                case .tooLong:
+                    return .failure(431, "The trailer fields are longer than \(maxTrailerBytes) bytes.")
+                case .malformed:
+                    return .failure(400, "A trailer line contains a stray CR, LF or NUL.")
+                case let .complete(end):
+                    if end == position {
+                        position += 2
+                        return .done
+                    }
+                    guard Self.isFieldLine(buffer[position..<end]) else {
+                        return .failure(400, "A trailer field is not valid.")
+                    }
+                    chunked.trailerBytes += end + 2 - position
+                    position = end + 2
+                }
+            }
+        }
+    }
+
+    private enum Line {
+        /// the line ends with the CRLF at this index
+        case complete(Int)
+        case incomplete
+        case tooLong
+        case malformed
+    }
+
+    /// The line that begins at `start`, up to its CRLF. A CR or LF on its own, or a NUL, makes
+    /// it malformed; more than `limit` bytes before the CRLF, too long.
+    private func line(from start: Int, limit: Int) -> Line {
+        var index = start
+        while index < buffer.count {
+            switch buffer[index] {
+            case 13:
+                guard index + 1 < buffer.count else { return .incomplete }
+                return buffer[index + 1] == 10 ? .complete(index) : .malformed
+            case 10, 0:
+                return .malformed
+            default:
+                guard index - start < limit else { return .tooLong }
+                index += 1
+            }
+        }
+        return .incomplete
+    }
+
+    /// The size from a chunk's size line: hex digits, then nothing or extensions after ";",
+    /// which are ignored. No sign, no "0x", no space before the digits, at most 15 digits (a
+    /// size beyond any body this server takes, and no overflow).
+    private static func chunkSize(_ line: ArraySlice<UInt8>) -> Int? {
+        var size = 0
+        var index = line.startIndex
+        while index < line.endIndex, let digit = hexValue(line[index]) {
+            guard index - line.startIndex < 15 else { return nil }
+            size = size * 16 + digit
+            index += 1
+        }
+        guard index > line.startIndex else { return nil }
+        let rest = line[index...]
+        if rest.isEmpty { return size }
+        // chunk extensions: optional blanks, ";", then anything but control characters
+        guard let semicolon = rest.firstIndex(where: { $0 != 32 && $0 != 9 }), rest[semicolon] == 59,
+              rest.allSatisfy(isFieldValueByte) else { return nil }
+        return size
+    }
+
+    private static func hexValue(_ byte: UInt8) -> Int? {
+        switch byte {
+        case 48...57: Int(byte - 48)
+        case 65...70: Int(byte - 55)
+        case 97...102: Int(byte - 87)
+        default: nil
+        }
+    }
+
+    /// A field line of the trailer: a token, a colon, a value without control characters
+    private static func isFieldLine(_ bytes: ArraySlice<UInt8>) -> Bool {
+        guard let colon = bytes.firstIndex(of: 58), colon > bytes.startIndex else { return false }
+        return bytes[..<colon].allSatisfy { isTokenCharacter(Unicode.Scalar($0)) }
+            && bytes[(colon + 1)...].allSatisfy(isFieldValueByte)
+    }
+
+    /// A tab, a visible character, a space, or a byte of UTF-8 beyond ASCII
+    private static func isFieldValueByte(_ byte: UInt8) -> Bool {
+        byte == 9 || (byte >= 32 && byte != 127)
     }
 
     // MARK: Head
@@ -321,12 +520,23 @@ struct RemoteHTTPParser {
             return bad(hosts.isEmpty ? "The Host header is missing." : "The request has more than one Host header.")
         }
 
+        // A body comes with Content-Length or chunked, never with both: where two programs on
+        // the way go by different ones, the rest of a body reads as a request of its own
+        // (RFC 9112, 6.1 and 11.2). Only chunked is taken, once, and only from HTTP/1.1.
         let codings = values("Transfer-Encoding")
-        if !codings.isEmpty {
-            if codings.joined(separator: ",").lowercased().contains("chunked") {
-                return bad("Chunked request bodies are not supported: send the body with Content-Length.", 411)
+            .flatMap { $0.split(separator: ",", omittingEmptySubsequences: false) }
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).lowercased() }
+        let chunked = !codings.isEmpty
+        if chunked {
+            guard version == "HTTP/1.1" else { return bad("Transfer-Encoding is not valid in HTTP/1.0.") }
+            guard !codings.contains(where: \.isEmpty) else { return bad("The Transfer-Encoding header is not valid.") }
+            guard codings.allSatisfy({ $0 == "chunked" }) else {
+                return bad("Transfer codings other than chunked are not supported: send the body with Content-Length or chunked.", 501)
             }
-            return bad("Transfer codings are not supported: send the body with Content-Length.", 501)
+            guard codings.count == 1 else { return bad("The body is chunked more than once.") }
+            guard values("Content-Length").isEmpty else {
+                return bad("A request cannot have both Content-Length and Transfer-Encoding.")
+            }
         }
 
         var contentLength = 0
@@ -346,7 +556,7 @@ struct RemoteHTTPParser {
         let connection = Set(values("Connection").flatMap { $0.lowercased().split(separator: ",") }
             .map { $0.trimmingCharacters(in: .whitespaces) })
         let keepAlive = version == "HTTP/1.1" ? !connection.contains("close") : connection.contains("keep-alive")
-        let expectsContinue = version == "HTTP/1.1" && contentLength > 0
+        let expectsContinue = version == "HTTP/1.1" && (contentLength > 0 || chunked)
             && values("Expect").contains { $0.lowercased() == "100-continue" }
 
         switch parseTarget(target) {
@@ -356,7 +566,8 @@ struct RemoteHTTPParser {
             let request = RemoteHTTPRequest(method: method, path: parsed.path, segments: parsed.segments,
                                             query: parsed.query,
                                             version: version, headers: headers, body: Data(), keepAlive: keepAlive)
-            return .success(Head(request: request, contentLength: contentLength, expectsContinue: expectsContinue))
+            return .success(Head(request: request, contentLength: contentLength,
+                                 chunked: chunked ? ChunkedBody() : nil, expectsContinue: expectsContinue))
         }
     }
 
