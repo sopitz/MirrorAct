@@ -106,14 +106,14 @@ final class AppDeviceHost: RemoteDeviceHost {
                     access (System Settings → Privacy & Security → Camera).
                     """)
             }
-            model.openCableDevice(cable)
+            model.openCableDevice(cable, activating: false)
         case .android:
             guard let phone = model.android.devices.first(where: {
                 AppModel.androidKey($0) == device.id && $0.state == .ready
             }) else {
                 throw RemoteToolError(.notFound, "\(device.name) is no longer connected.")
             }
-            model.openAndroidDevice(phone)
+            model.openAndroidDevice(phone, activating: false)
         }
     }
 

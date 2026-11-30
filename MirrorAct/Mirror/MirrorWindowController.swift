@@ -182,12 +182,19 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         new.invalidateShadow()
     }
 
-    func present() {
+    /// Shows the window. `activating` false (the remote API opened the device): the window
+    /// comes to the front without MirrorAct taking the keyboard from the app the user works in.
+    func present(activating: Bool = true) {
         if !placed {
             zoom = fittingZoom(maxZoom: 1)
             applyLayout()
             window?.center()
             placed = true
+        }
+        guard activating else {
+            if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }
+            window?.orderFrontRegardless()
+            return
         }
         window?.makeKeyAndOrderFront(nil)
         if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }
