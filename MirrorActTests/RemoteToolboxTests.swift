@@ -79,6 +79,8 @@ final class RemoteFakeHost: RemoteDeviceHost {
     /// what opening leads to (a session that goes live, …)
     var onOpen: ((RemoteAvailableDevice) -> Void)?
     var openError: RemoteToolError?
+    /// how long opening takes before it fails with `openError` (the capture does not start)
+    var openDelay: TimeInterval = 0
 
     func connection(of session: MirrorSession) -> String {
         switch session.kind {
@@ -88,7 +90,8 @@ final class RemoteFakeHost: RemoteDeviceHost {
         }
     }
 
-    func open(_ device: RemoteAvailableDevice) throws {
+    func open(_ device: RemoteAvailableDevice) async throws {
+        if openDelay > 0 { try await Task.sleep(nanoseconds: UInt64(openDelay * 1_000_000_000)) }
         if let openError { throw openError }
         opened.append(device.id)
         onOpen?(device)
@@ -911,6 +914,17 @@ final class RemoteToolboxTests: XCTestCase {
         XCTAssertEqual(host.closed, ["usb:back"])
         XCTAssertEqual(host.opened, ["usb:back"])
         XCTAssertFalse(host.sessions.contains { $0 === old })
+    }
+
+    /// The capture of an iPhone that does not start is reported at once, not after `openLimit`
+    func testOpenDeviceReportsAFailureOfTheHostAtOnce() async throws {
+        host.connectedDevices = [RemoteAvailableDevice(id: "usb:busy", name: "iPhone", platform: .ios, connection: "cable")]
+        host.openDelay = 0.1
+        host.openError = RemoteToolError(.failed, "iPhone could not be opened: The device is already open in another app.")
+        let started = Date()
+        let error = await failure("open_device", ["device": "usb:busy"])
+        XCTAssertEqual(error, host.openError)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
     }
 
     func testCloseDeviceClosesTheWindow() async throws {

@@ -382,7 +382,7 @@ final class DeviceToolbox: RemoteToolbox {
         if let blocker = device.blocker {
             throw RemoteToolError(.notReady, "\(device.name) cannot be opened: \(blocker).")
         }
-        try host.open(device)
+        try await host.open(device)
         return opened(try await waitUntilLive(id: device.id, name: device.name), already: false)
     }
 

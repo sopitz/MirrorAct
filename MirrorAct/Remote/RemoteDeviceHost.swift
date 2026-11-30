@@ -31,9 +31,11 @@ protocol RemoteDeviceHost: AnyObject {
     var connectedDevices: [RemoteAvailableDevice] { get }
     /// how a mirrored device is connected: "cable", "airplay", "usb" or "wifi"
     func connection(of session: MirrorSession) -> String
-    /// Starts mirroring the way the app's menu does (a device without a `blocker`); throws
-    /// `.notReady` where that would stop at a question to the user (camera access)
-    func open(_ device: RemoteAvailableDevice) throws
+    /// Starts mirroring the way the app's menu does (a device without a `blocker`) and returns
+    /// once the window is open; throws `.notReady` where that would stop at a question to the
+    /// user (camera or microphone access), and why it failed where it fails at once (the capture
+    /// of a cable device does not start)
+    func open(_ device: RemoteAvailableDevice) async throws
     /// Closes the mirror window of this session the way its close button does; nothing if the
     /// window was closed already, also when another window of the device is open by now
     func close(_ session: MirrorSession)
@@ -93,7 +95,7 @@ final class AppDeviceHost: RemoteDeviceHost {
         }
     }
 
-    func open(_ device: RemoteAvailableDevice) throws {
+    func open(_ device: RemoteAvailableDevice) async throws {
         switch device.platform {
         case .ios:
             guard let cable = model.usb.devices.first(where: { Self.cableID($0) == device.id }) else {
@@ -107,7 +109,24 @@ final class AppDeviceHost: RemoteDeviceHost {
                     access (System Settings → Privacy & Security → Camera).
                     """)
             }
-            model.openCableDevice(cable, activating: false)
+            // The app asks for the microphone too, for the device's sound; macOS would show that
+            // question on the Mac and the window would wait for it. Denied access is no question.
+            guard AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined else {
+                throw RemoteToolError(.notReady, """
+                    MirrorAct has not been allowed to use the microphone yet: macOS provides the sound \
+                    of an iPhone or iPad on a cable like a microphone and would ask on the Mac now. Open \
+                    the device once in MirrorAct on the Mac and answer the question.
+                    """)
+            }
+            do {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    model.openCableDevice(cable, activating: false) { continuation.resume(with: $0) }
+                }
+            } catch let error as RemoteToolError {
+                throw error
+            } catch {
+                throw RemoteToolError(.failed, "\(device.name) could not be opened: \(error.localizedDescription)")
+            }
         case .android:
             guard let phone = model.android.devices.first(where: {
                 AppModel.androidKey($0) == device.id && $0.state == .ready
