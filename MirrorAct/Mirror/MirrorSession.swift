@@ -267,6 +267,27 @@ final class MirrorSession: ObservableObject, Identifiable {
         toast = translateResumeDeadline != nil ? Self.translateResumeNotice : lastingNotice
     }
 
+    // MARK: Remote API
+
+    /// A program acted on the device through the remote API a moment ago: the window shows it
+    @Published private(set) var isRemotelyControlled = false
+    private var remoteControlExpiry: AnyCancellable?
+
+    /// A remote client acted on the device: the window shows it for `seconds` from now
+    func noteRemoteControl(for seconds: TimeInterval) {
+        isRemotelyControlled = true
+        remoteControlExpiry = schedule(seconds) { [weak self] in
+            self?.remoteControlExpiry = nil
+            self?.isRemotelyControlled = false
+        }
+    }
+
+    /// The remote API was turned off: the window stops showing it at once
+    func endRemoteControl() {
+        remoteControlExpiry = nil
+        isRemotelyControlled = false
+    }
+
     /// screen size in macOS points at 100 % (oriented like the image)
     var screenPointSize: CGSize {
         let frame = frameSize == .zero ? CGSize(width: 1170, height: 2532) : frameSize

@@ -83,14 +83,24 @@ final class DeviceToolbox: RemoteToolbox {
         case available(RemoteAvailableDevice)
     }
 
+    /// The mirrored device a `device` argument names among `sessions`: the session of that id,
+    /// or, left out or "current", the one mirrored device (a window whose device is gone does not
+    /// count when another one is mirrored); nil for none or several. The mirror windows' indicator
+    /// of remote control finds the device of a call the same way.
+    static func session(named id: String?, among sessions: [MirrorSession]) -> MirrorSession? {
+        guard let id, id != RemoteToolCatalog.currentDevice else {
+            if sessions.count == 1 { return sessions[0] }
+            let connected = sessions.filter { if case .disconnected = $0.state { false } else { true } }
+            return connected.count == 1 ? connected[0] : nil
+        }
+        return sessions.first { $0.id == id }
+    }
+
     /// The device of the `device` argument; left out or "current": the one mirrored device
     func target(_ id: String?) throws -> Target {
         let sessions = host.sessions
         guard let id, id != RemoteToolCatalog.currentDevice else {
-            if sessions.count == 1 { return .session(sessions[0]) }
-            // a window whose device is gone does not count when another one is mirrored
-            let connected = sessions.filter { if case .disconnected = $0.state { false } else { true } }
-            if connected.count == 1 { return .session(connected[0]) }
+            if let session = Self.session(named: nil, among: sessions) { return .session(session) }
             if sessions.isEmpty {
                 let available = availableDevices
                 throw RemoteToolError(.notFound, available.isEmpty

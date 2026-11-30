@@ -53,13 +53,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
         Log.info("MirrorAct starting")
-        MainActor.assumeIsolated { AppModel.shared.start() }
+        MainActor.assumeIsolated {
+            AppModel.shared.start()
+            // the remote API runs from here on whenever the settings say so
+            RemoteAPIController.shared.activate()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            RemoteAPIController.shared.deactivate()
             AppModel.shared.receiver.stop()
             AppModel.shared.stopAndroid()
         }
