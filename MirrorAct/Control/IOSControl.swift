@@ -21,6 +21,8 @@ final class IOSControl: @preconcurrency DeviceControl {
         didSet { if state != oldValue { onStateChange?(state) } }
     }
     var onStateChange: ((ControlState) -> Void)?
+    /// why the last automatic start failed (the remote API tells its caller)
+    private(set) var quietStartFailure: String?
 
     private weak var session: MirrorSession?
     private let worker = ControlWorker()
@@ -106,6 +108,7 @@ final class IOSControl: @preconcurrency DeviceControl {
     private func begin(automatic: Bool) {
         guard !isActive else { return }
         let name = session?.deviceName ?? ""
+        quietStartFailure = nil
         state = .starting
         worker.start(deviceName: name, launch: { [weak self] udid, testRun, onOutput in
             // runs on the main thread
@@ -128,6 +131,7 @@ final class IOSControl: @preconcurrency DeviceControl {
                     Log.error("Control\(automatic ? " (automatic start)" : ""): \(error.localizedDescription)")
                     self.releaseAgent()
                     // automatic: quietly fall back to the "Control" button; clicking it says what is missing
+                    if automatic { self.quietStartFailure = error.localizedDescription }
                     self.state = automatic ? .off : .failed(error.localizedDescription)
                 }
             }
@@ -139,6 +143,7 @@ final class IOSControl: @preconcurrency DeviceControl {
         releaseAgent()
         touchPath = []
         scrollPath = []
+        quietStartFailure = nil
         state = .off
     }
 
@@ -290,35 +295,101 @@ final class IOSControl: @preconcurrency DeviceControl {
 
     func press(_ button: DeviceButton) {
         guard state == .ready else { return }
+        commands(for: button).forEach { worker.enqueue($0) }
+    }
+
+    /// What a button sends to the agent (the window and the remote API alike); none for rotate
+    private func commands(for button: DeviceButton) -> [ControlWorker.Command] {
         switch button {
-        case .home: worker.enqueue(.button("home"))
-        case .volumeUp: worker.enqueue(.button("volumeup"))
-        case .volumeDown: worker.enqueue(.button("volumedown"))
-        case .power: worker.enqueue(.power)
+        case .home: return [.button("home")]
+        case .volumeUp: return [.button("volumeup")]
+        case .volumeDown: return [.button("volumedown")]
+        case .power: return [.power]
         case .recents:
-            if session?.profile.homeButton == true {
-                worker.enqueue(.doubleHome)
-            } else {
-                // swipe up from the bottom edge and hold briefly
-                send([TouchPoint(x: 0.5, y: 0.998, time: 0), TouchPoint(x: 0.5, y: 0.93, time: 0.08),
-                      TouchPoint(x: 0.5, y: 0.75, time: 0.25), TouchPoint(x: 0.5, y: 0.62, time: 0.4),
-                      TouchPoint(x: 0.5, y: 0.62, time: 0.85)])
-            }
+            if session?.profile.homeButton == true { return [.doubleHome] }
+            // swipe up from the bottom edge and hold briefly
+            return [.touch([TouchPoint(x: 0.5, y: 0.998, time: 0), TouchPoint(x: 0.5, y: 0.93, time: 0.08),
+                            TouchPoint(x: 0.5, y: 0.75, time: 0.25), TouchPoint(x: 0.5, y: 0.62, time: 0.4),
+                            TouchPoint(x: 0.5, y: 0.62, time: 0.85)], landscape: landscape)]
         case .notifications:
-            send([TouchPoint(x: 0.3, y: 0.002, time: 0), TouchPoint(x: 0.3, y: 0.15, time: 0.1),
-                  TouchPoint(x: 0.3, y: 0.6, time: 0.3)])
+            return [.touch([TouchPoint(x: 0.3, y: 0.002, time: 0), TouchPoint(x: 0.3, y: 0.15, time: 0.1),
+                            TouchPoint(x: 0.3, y: 0.6, time: 0.3)], landscape: landscape)]
         case .back:
             // back gesture from the left edge
-            send([TouchPoint(x: 0.002, y: 0.5, time: 0), TouchPoint(x: 0.15, y: 0.5, time: 0.08),
-                  TouchPoint(x: 0.7, y: 0.5, time: 0.3)])
+            return [.touch([TouchPoint(x: 0.002, y: 0.5, time: 0), TouchPoint(x: 0.15, y: 0.5, time: 0.08),
+                            TouchPoint(x: 0.7, y: 0.5, time: 0.3)], landscape: landscape)]
         case .rotate:
-            break
+            return []
         }
     }
 
     private func send(_ path: [TouchPoint]) {
         guard !path.isEmpty else { return }
         worker.enqueue(.touch(path, landscape: landscape))
+    }
+
+    // MARK: Remote API
+
+    /// The whole input goes to the agent in one request, which answers once it has played it
+    /// (the touch route of Agent/MirrorActCommands.m, the keys and buttons of WebDriverAgent).
+    func perform(_ input: DeviceInput) async throws {
+        guard state == .ready else {
+            throw DeviceInputError(message: "Control of \(session?.deviceName ?? "the device") is not on.")
+        }
+        let commands: [ControlWorker.Command]
+        switch input {
+        case let .gesture(points):
+            commands = [.touch(points.map { TouchPoint(x: $0.x, y: $0.y, time: $0.time) }, landscape: landscape)]
+        case let .text(text):
+            commands = [.text(DeviceInput.normalizingLineBreaks(text))]
+        case let .key(key, count):
+            commands = [.text(String(repeating: Self.character(for: key), count: max(1, count)))]
+        case let .button(button):
+            commands = self.commands(for: button)
+        }
+        guard !commands.isEmpty else {
+            throw DeviceInputError(message: "\(session?.deviceName ?? "The device") cannot do that.")
+        }
+        for command in commands {
+            // a call that was cancelled (its client went away, the API was turned off) stops here
+            try Task.checkCancellation()
+            _ = try await run(command)
+        }
+    }
+
+    /// What the agent types for a key of the remote API: the characters `key(_:)` sends for
+    /// Return, ⌫ and Tab. Delete is the key that deletes forwards, XCUIKeyboardKey.forwardDelete;
+    /// "\u{7F}" is XCUIKeyboardKey.delete, which deletes backwards.
+    nonisolated static func character(for key: DeviceKey) -> String {
+        switch key {
+        case .return: "\n"
+        case .backspace: "\u{8}"
+        case .delete: "\u{F728}"
+        case .tab: "\t"
+        }
+    }
+
+    /// The accessibility tree of the app in front, as WebDriverAgent's `GET /source?format=json`
+    /// returns it, and the screen in iOS points oriented like the video: the tree's rectangles
+    /// are in those points, in the app's orientation
+    func accessibilitySource() async throws -> (tree: JSONValue, screenPoints: CGSize) {
+        guard state == .ready else {
+            throw DeviceInputError(message: "Control of \(session?.deviceName ?? "the device") is not on.")
+        }
+        let landscape = landscape
+        let answer = try await run(.source)
+        guard let tree = answer?["tree"], let width = answer?["screenWidth"]?.doubleValue,
+              let height = answer?["screenHeight"]?.doubleValue else {
+            throw DeviceInputError(message: "The agent sent no accessibility tree.")
+        }
+        let portrait = CGSize(width: min(width, height), height: max(width, height))
+        return (tree, landscape ? CGSize(width: portrait.height, height: portrait.width) : portrait)
+    }
+
+    private func run(_ command: ControlWorker.Command) async throws -> JSONValue? {
+        try await withCheckedThrowingContinuation { continuation in
+            worker.enqueue(command) { continuation.resume(with: $0) }
+        }
     }
 }
 
@@ -332,6 +403,8 @@ private final class ControlWorker: @unchecked Sendable {
         case button(String)
         case doubleHome
         case power
+        /// the accessibility tree of the app in front (remote API)
+        case source
     }
 
     struct StartError: LocalizedError {
@@ -340,12 +413,21 @@ private final class ControlWorker: @unchecked Sendable {
     }
 
     typealias Launcher = (_ udid: String, _ testRun: URL, _ onOutput: @escaping @Sendable (String) -> Void) -> Process?
+    /// The agent's answer ("value") once a command has run, or why it did not; called on `queue`,
+    /// or on the thread that turned control off for commands that never ran
+    typealias Completion = (Result<JSONValue?, Error>) -> Void
+
+    /// A command waiting in the queue, with whoever waits for it (the remote API)
+    private struct Pending {
+        var command: Command
+        var completions: [Completion]
+    }
 
     var onLost: ((String) -> Void)?
 
     private let queue = DispatchQueue(label: "mirroract.control", qos: .userInteractive)
     private let lock = NSLock()
-    private var pending: [Command] = []
+    private var pending: [Pending] = []
     private var draining = false
     /// incremented on every start/stop; old commands and starts expire
     private var generation = 0
@@ -384,11 +466,17 @@ private final class ControlWorker: @unchecked Sendable {
     }
 
     private func bumpGeneration() -> Int {
-        lock.withLock {
+        let (current, dropped) = lock.withLock {
             generation += 1
+            let dropped = pending.flatMap(\.completions)
             pending.removeAll()
-            return generation
+            return (generation, dropped)
         }
+        // whoever waits for a dropped command learns that it will not run (only the remote API
+        // waits, and it speaks English)
+        let stopped = StartError(message: "Control was turned off.")
+        dropped.forEach { $0(.failure(stopped)) }
+        return current
     }
 
     private func isCurrent(_ value: Int) -> Bool {
@@ -580,9 +668,10 @@ private final class ControlWorker: @unchecked Sendable {
 
     // MARK: Commands
 
-    func enqueue(_ command: Command) {
+    /// `completion`: for the remote API, which waits until the agent has carried the command out
+    func enqueue(_ command: Command, completion: Completion? = nil) {
         let start = lock.withLock {
-            pending.append(command)
+            pending.append(Pending(command: command, completions: completion.map { [$0] } ?? []))
             defer { draining = true }
             return !draining
         }
@@ -591,30 +680,44 @@ private final class ControlWorker: @unchecked Sendable {
 
     private func drain() {
         while true {
-            let next: (Command, Int)? = lock.withLock {
+            let next: (Pending, Int)? = lock.withLock {
                 guard !pending.isEmpty else {
                     draining = false
                     return nil
                 }
-                var command = pending.removeFirst()
+                var item = pending.removeFirst()
                 // quickly typed text: send it together
-                if case var .text(text) = command {
-                    while case let .text(more)? = pending.first {
+                if case var .text(text) = item.command {
+                    while case let .text(more)? = pending.first?.command {
                         text += more
-                        pending.removeFirst()
+                        item.completions += pending.removeFirst().completions
                     }
-                    command = .text(text)
+                    item.command = .text(text)
                 }
-                return (command, generation)
+                return (item, generation)
             }
-            guard let (command, current) = next else { return }
-            guard let connection, let sessionID else { continue }
+            guard let (item, current) = next else { return }
+            let command = item.command
+            guard let connection, let sessionID else {
+                let missing = StartError(message: "Control is not connected to the device.")
+                item.completions.forEach { $0(.failure(missing)) }
+                continue
+            }
             let started = Date()
             do {
-                try execute(command, connection: connection, session: sessionID)
+                let value = try execute(command, connection: connection, session: sessionID)
                 Log.debug("Control: \(command.name) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                item.completions.forEach { $0(.success(value)) }
             } catch {
+                item.completions.forEach { $0(.failure(error)) }
                 guard isCurrent(current) else { continue }
+                if case .source = command {
+                    // Reading the tree failed, most likely it took too long on a heavy screen. The
+                    // agent may still be busy with it and not answer the probe below in time, which
+                    // would end the control; the next input finds out whether the agent is gone.
+                    Log.error("Control: \(command.name) failed: \(error.localizedDescription)")
+                    continue
+                }
                 // an error during a gesture (e.g. device locked) is not a lost connection
                 if connection.isAlive() {
                     Log.error("Control: \(command.name) failed: \(error.localizedDescription)")
@@ -625,15 +728,32 @@ private final class ControlWorker: @unchecked Sendable {
         }
     }
 
-    private func execute(_ command: Command, connection: AgentConnection, session: String) throws {
+    /// The longest the agent may take for the accessibility tree. The window's mouse and
+    /// keyboard wait behind it on this queue, so it is given up after this long, while a heavy
+    /// screen (a long web page) still fits, and not sent again after a timeout.
+    static let sourceTimeout: Double = 30
+    /// A request that fails sooner than this did not time out: the keep-alive connection had
+    /// closed in the meantime, and the tree is asked for once more on a new one
+    static let staleConnectionFailure: TimeInterval = 2
+
+    /// Attributes of the accessibility tree the remote API does not use: left out, they cost the
+    /// agent nothing to work out (`frame` is the same as `rect`, as text)
+    private static let unusedSourceAttributes = "frame,nativeFrame,accessible,nativeAccessibilityElement,minValue,maxValue"
+
+    /// Runs a command; returns the agent's answer for those that have one (`.source`)
+    private func execute(_ command: Command, connection: AgentConnection, session: String) throws -> JSONValue? {
         switch command {
         case let .touch(path, landscape):
-            // the agent's own command (Agent/MirrorActCommands.m): without querying the UI hierarchy
+            // the agent's own command (Agent/MirrorActCommands.m): without querying the UI hierarchy.
+            // It answers once the gesture has been played, so a long one needs more time.
             let size = landscape ? CGSize(width: screen.height, height: screen.width) : screen
             try connection.request("POST", "/mirroract/touch",
-                                   body: ["landscape": landscape, "points": Self.points(path, size: size)])
+                                   body: ["landscape": landscape, "points": Self.points(path, size: size)],
+                                   timeout: 20 + (path.last?.time ?? 0))
         case let .text(text):
-            try connection.request("POST", "/session/\(session)/wda/keys", body: ["value": [text]])
+            // the agent types at most 60 characters a second (`maxTypingFrequency`)
+            try connection.request("POST", "/session/\(session)/wda/keys", body: ["value": [text]],
+                                   timeout: 20 + Double(text.count) / 30)
         case let .button(name):
             try connection.request("POST", "/session/\(session)/wda/pressButton", body: ["name": name])
         case .doubleHome:
@@ -642,7 +762,22 @@ private final class ControlWorker: @unchecked Sendable {
         case .power:
             let locked = try connection.request("GET", "/wda/locked") as? Bool ?? false
             try connection.request("POST", locked ? "/wda/unlock" : "/wda/lock")
+        case .source:
+            let path = "/session/\(session)/source?format=json&excluded_attributes=\(Self.unusedSourceAttributes)"
+            let started = Date()
+            let tree: Any?
+            do {
+                tree = try connection.request("GET", path, timeout: Self.sourceTimeout, retry: false)
+            } catch where !(error is AgentConnection.AgentError)
+                && Date().timeIntervalSince(started) < Self.staleConnectionFailure {
+                // the failed request closed the connection; this one opens a new one
+                tree = try connection.request("GET", path, timeout: Self.sourceTimeout, retry: false)
+            }
+            // the screen in points (portrait) that the agent reported when the session opened
+            return ["tree": tree.flatMap(JSONValue.init(any:)) ?? .null,
+                    "screenWidth": .number(screen.width), "screenHeight": .number(screen.height)]
         }
+        return nil
     }
 
     /// [[x, y, t]] in iOS points, t in seconds since the touch began
@@ -662,6 +797,7 @@ private extension ControlWorker.Command {
         case let .button(name): "button \(name)"
         case .doubleHome: "app switcher"
         case .power: "lock/unlock"
+        case .source: "accessibility tree"
         }
     }
 }

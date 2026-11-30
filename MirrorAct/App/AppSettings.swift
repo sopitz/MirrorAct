@@ -58,6 +58,22 @@ final class AppSettings: ObservableObject {
     }
     /// What the app shows and does with the setting above; views and sessions ask this
     var featureGate: FeatureGate { FeatureGate(experimental: experimentalFeatures) }
+    /// The remote API (Settings → Remote, experimental): other programs control the mirrored
+    /// devices over HTTP, as REST calls or as an MCP server. Its token is in the keychain
+    /// (`RemoteTokenStore`), never here.
+    @Published var remoteAPIEnabled: Bool {
+        didSet { defaults.set(remoteAPIEnabled, forKey: "remoteAPIEnabled") }
+    }
+    /// The port the remote API listens on
+    @Published var remoteAPIPort: Int { didSet { defaults.set(remoteAPIPort, forKey: "remoteAPIPort") } }
+    /// false: only programs on this Mac reach the remote API (127.0.0.1 and ::1); true: also other
+    /// devices in the network (every interface)
+    @Published var remoteAPINetwork: Bool {
+        didSet { defaults.set(remoteAPINetwork, forKey: "remoteAPINetwork") }
+    }
+    static let defaultRemoteAPIPort = 8790
+    /// Whether the remote API runs: turned on, and allowed by "Experimental features"
+    var remoteAPIActive: Bool { remoteAPIEnabled && featureGate.allows(.remoteAPI) }
     /// Language the text on the screen is translated into: "system" or a language identifier
     @Published var translationLanguage: String {
         didSet { defaults.set(translationLanguage, forKey: "translationLanguage") }
@@ -102,6 +118,9 @@ final class AppSettings: ObservableObject {
             "alwaysShowTools": false,
             "autoStartControl": true,
             "experimentalFeatures": false,
+            "remoteAPIEnabled": false,
+            "remoteAPIPort": Self.defaultRemoteAPIPort,
+            "remoteAPINetwork": false,
             "translationLanguage": "system",
             "translationEngine": "apple",
             "llmProvider": "openai",
@@ -119,6 +138,9 @@ final class AppSettings: ObservableObject {
         alwaysShowTools = defaults.bool(forKey: "alwaysShowTools")
         autoStartControl = defaults.bool(forKey: "autoStartControl")
         experimentalFeatures = defaults.bool(forKey: "experimentalFeatures")
+        remoteAPIEnabled = defaults.bool(forKey: "remoteAPIEnabled")
+        remoteAPIPort = defaults.integer(forKey: "remoteAPIPort")
+        remoteAPINetwork = defaults.bool(forKey: "remoteAPINetwork")
         translationLanguage = defaults.string(forKey: "translationLanguage") ?? "system"
         translationEngine = defaults.string(forKey: "translationEngine") ?? "apple"
         llmProvider = defaults.string(forKey: "llmProvider") ?? "openai"

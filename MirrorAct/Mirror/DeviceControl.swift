@@ -12,6 +12,10 @@ protocol DeviceControl: AnyObject {
 
     /// Android: always ready; iPhone: only after start() (agent on the device)
     var state: ControlState { get }
+    /// Why the last automatic start failed. It falls back to `.off` without a word (the window
+    /// offers its Control button), but the remote API, which may be waiting for that start,
+    /// tells its caller. nil once control is started or turned off again (default: nil).
+    var quietStartFailure: String? { get }
     /// can be turned on and off (menu "Control Device"); false = always on while connected
     var startsOnDemand: Bool { get }
     /// on the main thread
@@ -30,11 +34,16 @@ protocol DeviceControl: AnyObject {
     func press(_ button: DeviceButton)
     /// Paste text from the Mac's clipboard (⌘V)
     func paste(_ text: String)
+
+    /// Plays `input` as a whole and returns once the device has carried it out (the remote API).
+    /// Default: `replay`, through the methods above with real delays (DeviceInput.swift).
+    @MainActor func perform(_ input: DeviceInput) async throws
 }
 
 extension DeviceControl {
     func glyph(for button: DeviceButton) -> DeviceButton.Glyph { DeviceButton.Glyph(symbol: button.symbol) }
     var state: ControlState { .ready }
+    var quietStartFailure: String? { nil }
     var startsOnDemand: Bool { true }
     var onStateChange: ((ControlState) -> Void)? {
         get { nil }

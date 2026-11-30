@@ -42,6 +42,8 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     var isPresenting: Bool { presentation != nil }
     private var hideTask: Task<Void, Never>?
     private(set) var actions: MirrorActions!
+    /// Shows an alert and waits for the answer; the tests take it instead
+    var presentAlert: (NSAlert) -> Void = { _ = $0.runModal() }
 
     init(session: MirrorSession) {
         self.session = session
@@ -66,7 +68,10 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             toggleRecording: { [weak self] in self?.session.toggleRecording() },
             disconnect: { AppModel.shared.disconnectWireless() },
             toggleControl: { [weak self] in self?.toggleControl() },
-            press: { [weak self] button in self?.session.control?.press(button) },
+            press: { [weak self] button in
+                self?.userActsOnControl()
+                self?.session.control?.press(button)
+            },
             copyText: { [weak self] in self?.session.copyText() },
             toggleTranslation: { [weak self] in self?.session.toggleTranslation() })
 
@@ -182,12 +187,19 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         new.invalidateShadow()
     }
 
-    func present() {
+    /// Shows the window. `activating` false (the remote API opened the device): the window
+    /// comes to the front without MirrorAct taking the keyboard from the app the user works in.
+    func present(activating: Bool = true) {
         if !placed {
             zoom = fittingZoom(maxZoom: 1)
             applyLayout()
             window?.center()
             placed = true
+        }
+        guard activating else {
+            if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }
+            window?.orderFrontRegardless()
+            return
         }
         window?.makeKeyAndOrderFront(nil)
         if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }
@@ -265,6 +277,13 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             }
             menu.addItem(.separator())
         }
+        // only while the remote API runs (Settings → Remote, experimental)
+        if settings.remoteAPIActive {
+            menu.addItem(ActionMenuItem(String(localized: "Stop Remote Control")) { [weak self] in
+                self?.stopRemoteControl()
+            })
+            menu.addItem(.separator())
+        }
         menu.addItem(ActionMenuItem(String(localized: "Sound"), state: !session.muted) { [weak self] in
             guard let self else { return }
             self.session.muted.toggle()
@@ -315,6 +334,13 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         }
         menu.addItem(ActionMenuItem(String(localized: "Close Window"), key: "w", a.close))
         return menu
+    }
+
+    /// "Stop Remote Control" (Device menu and context menu): turns the remote API off, for every
+    /// device, and says in the window how to turn it on again
+    func stopRemoteControl() {
+        RemoteAPIController.shared.stopRemoteControl()
+        session.showToast(String(localized: "Remote control is off – Settings → Remote turns it on again"), seconds: 4)
     }
 
     /// The context menu's items for the text on the screen, those the setting "Experimental
@@ -458,7 +484,8 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
                                 width: rail.width, height: rail.height)
         if let screen = frameView.layoutModel?.screenRect {
             let rect = screen.offsetBy(dx: frameView.frame.minX, dy: frameView.frame.minY)
-            hudView.frame = CGRect(x: rect.minX, y: rect.maxY - 70, width: rect.width, height: 70)
+            // room for the badge of remote control and a notice of a few lines
+            hudView.frame = CGRect(x: rect.minX, y: rect.maxY - 130, width: rect.width, height: 130)
         }
         container.refreshTrackingArea()
         DispatchQueue.main.async { [weak self] in self?.window?.invalidateShadow() }
@@ -543,50 +570,77 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             NSSound.beep()
             return
         }
+        // from now on it is the user's control: a failure is shown as an alert again
+        userActsOnControl()
         switch session.controlState {
         case .ready, .starting: control.stop()
         default: control.start()
         }
     }
 
+    /// The user works with the device in the window: from now on a failure of its control is
+    /// theirs, shown as an alert again (`MirrorSession.controlStartedRemotely`), also when the
+    /// remote API started the control
+    func userActsOnControl() {
+        session.controlStartedRemotely = false
+    }
+
     private func controlStateChanged(_ state: ControlState?) {
         let ready = state == .ready
         frameView.onTouch = ready ? { [weak self] phase, point in
             guard let self, let target = self.devicePoint(point) else { return }
+            self.userActsOnControl()
             self.session.control?.touch(phase, at: target)
         } : nil
         frameView.onScroll = ready ? { [weak self] event, point in
             guard let self, let target = self.devicePoint(point) else { return }
+            self.userActsOnControl()
             self.session.control?.scroll(at: target, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                                          precise: event.hasPreciseScrollingDeltas)
         } : nil
-        frameView.onMiddleClick = ready ? { [weak self] in self?.session.control?.press(.home) } : nil
+        frameView.onMiddleClick = ready ? { [weak self] in
+            self?.userActsOnControl()
+            self?.session.control?.press(.home)
+        } : nil
         frameView.onKey = ready ? { [weak self] event in
             guard let self else { return false }
             if self.presentation != nil, event.keyCode == 53 {   // Esc ends the presentation
                 if event.type == .keyDown { self.exitPresentation(reshow: true) }
                 return true
             }
-            return self.session.control?.key(event) ?? false
+            let taken = self.session.control?.key(event) ?? false
+            if taken { self.userActsOnControl() }
+            return taken
         } : nil
         frameView.onPaste = ready ? { [weak self] in
             guard let text = NSPasteboard.general.string(forType: .string) else {
                 NSSound.beep()
                 return
             }
+            self?.userActsOnControl()
             self?.session.control?.paste(text)
         } : nil
         if ready, let window = presentation ?? window, window.isKeyWindow {
             window.makeFirstResponder(frameView)
         }
         if case let .failed(message) = state {
+            if session.controlStartedRemotely {
+                // The remote API started it: a modal alert would hold the main thread, and with it
+                // every call of the API, until someone at the Mac answers it. The caller gets the
+                // message as the tool's error; the window says it for a while, without taking the
+                // keyboard from the user's app.
+                Log.error("\(session.deviceName) can't be controlled (started by the remote API): \(message)")
+                let line = message.split(whereSeparator: \.isNewline).joined(separator: " ")
+                session.showToast(String(localized: "\(session.deviceName) can’t be controlled: \(line)"), seconds: 8)
+                return
+            }
             // the alert is an ordinary window: above another app's full screen it would wait
             // unseen on a desktop, so the app comes to the front with it
             if window is MirrorPanel { NSApp.activate(ignoringOtherApps: true) }
             let alert = NSAlert()
             alert.messageText = String(localized: "\(session.deviceName) can’t be controlled")
             alert.informativeText = message
-            alert.runModal()
+            presentAlert(alert)
         }
     }
 

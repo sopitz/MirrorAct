@@ -165,24 +165,32 @@ final class AppModel: ObservableObject {
 
     // MARK: Cable (USB)
 
-    func openCableDevice(_ device: USBDeviceMonitor.Device) {
+    /// `activating` false: opened by the remote API, which must not take the keyboard from the
+    /// user's app or stop in a dialog on the Mac (it checks the camera and microphone access
+    /// itself). `completion`, for the remote API: once the window is open, or why it is not.
+    func openCableDevice(_ device: USBDeviceMonitor.Device, activating: Bool = true,
+                         completion: ((Result<Void, Error>) -> Void)? = nil) {
         let key = "usb:\(device.id)"
         if let controller = controllers[key] {
-            controller.present()
+            controller.present(activating: activating)
+            completion?(.success(()))
             return
         }
         Task {
             guard await USBCaptureSession.requestAccess() else {
-                showCameraAccessAlert()
+                if activating { showCameraAccessAlert() }
+                completion?(.failure(RemoteToolError(.notReady, "MirrorAct has no camera access.")))
                 return
             }
-            startCapture(device, key: key)
+            startCapture(device, key: key, activating: activating, completion: completion)
         }
     }
 
-    private func startCapture(_ device: USBDeviceMonitor.Device, key: String) {
+    private func startCapture(_ device: USBDeviceMonitor.Device, key: String, activating: Bool,
+                              completion: ((Result<Void, Error>) -> Void)?) {
         guard let captureDevice = usb.captureDevice(for: device.id) else {
-            NSSound.beep()
+            if activating { NSSound.beep() }
+            completion?(.failure(RemoteToolError(.notFound, "\(device.name) is no longer connected.")))
             return
         }
         let session = MirrorSession(id: key, kind: .cable, deviceName: device.name,
@@ -206,6 +214,11 @@ final class AppModel: ObservableObject {
         do {
             try capture.start(device: captureDevice)
         } catch {
+            completion?(.failure(error))
+            guard activating else {
+                Log.error("\(device.name) can't be opened: \(error.localizedDescription)")
+                return
+            }
             let alert = NSAlert()
             alert.messageText = String(localized: "\(device.name) can’t be opened")
             alert.informativeText = error.localizedDescription
@@ -216,7 +229,8 @@ final class AppModel: ObservableObject {
         session.control = IOSControl(session: session)
         let controller = MirrorWindowController(session: session)
         controllers[key] = controller
-        controller.present()
+        controller.present(activating: activating)
+        completion?(.success(()))
 
         if session.modelIdentifier == nil {
             Task.detached {
@@ -248,7 +262,8 @@ final class AppModel: ObservableObject {
     private var androidAudio: [String: AACAudioPlayer] = [:]
     private var rememberedAndroid: Set<String> = []
 
-    private static func androidKey(_ device: AndroidDeviceMonitor.Device) -> String { "android:\(device.stableID)" }
+    /// the id of the device's window and session (the remote API names devices by it too)
+    static func androidKey(_ device: AndroidDeviceMonitor.Device) -> String { "android:\(device.stableID)" }
 
     func isMirroring(androidDevice device: AndroidDeviceMonitor.Device) -> Bool {
         openSessionIDs.contains(Self.androidKey(device))
@@ -283,18 +298,20 @@ final class AppModel: ObservableObject {
         rememberedAndroid.formIntersection(devices.map(\.serial))
     }
 
-    func openAndroidDevice(_ device: AndroidDeviceMonitor.Device) {
+    /// `activating` false: opened by the remote API (see `openCableDevice`)
+    func openAndroidDevice(_ device: AndroidDeviceMonitor.Device, activating: Bool = true) {
         switch device.state {
         case .ready:
             break
         case .unauthorized:
+            guard activating else { return }
             let alert = NSAlert()
             alert.messageText = String(localized: "Allow USB debugging on \(device.name)")
             alert.informativeText = String(localized: "Unlock the phone and tap “Allow” in the dialog “Allow USB debugging?”. If no dialog appears, unplug the cable and connect it again.")
             alert.runModal()
             return
         case .offline:
-            NSSound.beep()
+            if activating { NSSound.beep() }
             return
         }
         guard device.info != nil else {
@@ -303,13 +320,13 @@ final class AppModel: ObservableObject {
                 var loaded = device
                 loaded.info = try? await Task.detached { try AndroidDeviceInfo.read(serial: device.serial) }.value
                 if loaded.info == nil { loaded.info = AndroidDeviceInfo(model: device.model) }
-                openAndroidDevice(loaded)
+                openAndroidDevice(loaded, activating: activating)
             }
             return
         }
         let key = Self.androidKey(device)
         if let controller = controllers[key] {
-            controller.present()
+            controller.present(activating: activating)
             return
         }
         let session = MirrorSession(id: key, kind: .android, deviceName: device.name, modelIdentifier: "android",
@@ -329,7 +346,7 @@ final class AppModel: ObservableObject {
         let controller = MirrorWindowController(session: session)
         controllers[key] = controller
         connectAndroid(device, session: session)
-        controller.present()
+        controller.present(activating: activating)
     }
 
     private func connectAndroid(_ device: AndroidDeviceMonitor.Device, session: MirrorSession) {
@@ -436,6 +453,27 @@ final class AppModel: ObservableObject {
 
     func windowClosed(_ controller: MirrorWindowController) {
         controllers.removeValue(forKey: controller.session.id)
+    }
+
+    // MARK: Remote API
+
+    /// The sessions of the open mirror windows, ordered by id (`DeviceToolbox`)
+    var openSessions: [MirrorSession] {
+        controllers.values.map(\.session).sorted { $0.id < $1.id }
+    }
+
+    /// Closes the mirror window of `session` the way its close button does; false if it is
+    /// closed already. Another window of the same device, opened since, stays open.
+    @discardableResult
+    func closeMirror(_ session: MirrorSession) -> Bool {
+        guard let controller = controllers[session.id], controller.session === session else { return false }
+        controller.close()
+        return true
+    }
+
+    /// The adb serial a mirrored Android device streams over right now (cable or Wi-Fi)
+    func androidSerial(forSession id: String) -> String? {
+        androidClients[id]?.serial
     }
 
     // MARK: Edit / frame

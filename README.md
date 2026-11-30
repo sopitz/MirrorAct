@@ -4,7 +4,7 @@
 
 Mirror, frame and record your iPhone, iPad or Android phone on your Mac – over a cable or wirelessly.
 Open source, no telemetry: everything stays on your Mac unless you choose an online service for
-translating.
+translating or let a program in through the remote API.
 
 *Deutsch: [README.de.md](README.de.md)*
 
@@ -16,7 +16,7 @@ Apple's *iPhone Mirroring* is not available in the EU; Apple cites the Digital M
 MirrorAct is named after that gap. It shows the screen of your iPhone, iPad or Android phone on
 your Mac in a device frame – for demos, presentations, screenshots and screen recordings. Android
 phones and, with a small test agent, iPhones and iPads can also be controlled with mouse and
-keyboard.
+keyboard – and, through the experimental remote API, by scripts and AI agents such as Claude Code.
 
 ## Get started
 
@@ -84,6 +84,7 @@ appears next to it; right-click shows every function.
 - **Style panel:** size (life-size, pixel-perfect, point-perfect, fit), frame on/off, frame color, background (transparent, gradients, color, image), padding, shadow, aspect ratio (1:1, 16:9, 9:16, 4:3).
 - **Screenshots and recordings** with or without frame and background. Transparent backgrounds produce PNG or HEVC with alpha for Keynote and video editors, otherwise H.264. Drag screenshots straight out of the window.
 - **Text on the screen** (experimental, off until you turn on "Experimental features" under Settings → General): "Text" copies the text on the device screen to the clipboard (Apple's Vision, on your Mac). "Translate" shows the screen in another language, in place and while you scroll, in screenshots, recordings and the presentation too. It translates on your Mac (Apple's Translation framework) or with a language model service and your own API key (OpenAI, Anthropic, Google Gemini, Mistral, xAI, DeepSeek, Groq, OpenRouter, Azure OpenAI, Ollama, LM Studio or any OpenAI-compatible server); see [Copying and translating text](#copying-and-translating-text).
+- **Remote control (API and MCP)** (experimental, off until you turn on "Experimental features" under Settings → General and the API under Settings → Remote): programs and AI agents such as Claude Code see and control the mirrored devices – screenshots, taps, swipes, scrolling, typing, buttons, the text and the UI elements on the screen, recordings – through a REST API or as an MCP server, with a token you hand them; see [Remote control (API and MCP)](#remote-control-api-and-mcp).
 - **Presentation mode:** device centered on your background, full screen, without Dock; the menu bar slides in at the top edge. End it with Esc, ⌃⌘F or "Exit Presentation" at the top left.
 - **Editor:** frame existing screenshots and screen recordings afterwards, trim videos, two screenshots as a **duo** (side by side, staggered, tilted, perspective).
 - **Shortcuts:** "Frame screenshot" (usable as a Finder Quick Action), "Screenshot from iPhone", "Start or stop recording".
@@ -94,7 +95,8 @@ The user interface is available in English, German, and Simplified Chinese (tran
 
 ⌘R record, ⌘S screenshot, ⇧⌘C copy screenshot, ⌘K style panel, ⌃⌘F present, ⌘T keep on top,
 ⌘1 life-size, ⌘2 pixel-perfect, ⌘0 point-perfect, ⌘E editor; with experimental features on also
-⌥⌘T copy text and ⇧⌘T translate.
+⌥⌘T copy text and ⇧⌘T translate. While the remote API is on, Device → Stop Remote Control (also in
+the context menu) turns it off.
 
 Settings live under MirrorAct → Settings, the log in `~/Library/Logs/MirrorAct.log`.
 
@@ -291,10 +293,10 @@ Control starts by itself as soon as the device connects; starting the agent on t
 few seconds. If it cannot start, for example because the device is locked, the **Control** button
 stays in the tool rail; clicking it (or Device → Control Device, ⌥⌘C) checks again and says what is
 missing. To start control only when you want, turn off "Start control when a device connects" under
-MirrorAct → Settings → General. After you turn control off or close the window, the agent keeps
-running on the device for five minutes, so control is back at once; quitting MirrorAct stops it.
-When a wireless connection ends (on the device, with **Disconnect** or by closing the window), the
-agent stops right away. Then:
+MirrorAct → Settings → General; the remote API still starts it when one of its tools needs it.
+After you turn control off or close the window, the agent keeps running on the device for five
+minutes, so control is back at once; quitting MirrorAct stops it. When a wireless connection ends
+(on the device, with **Disconnect** or by closing the window), the agent stops right away. Then:
 
 - click: tap, hold: long press, drag: swipe
 - trackpad or mouse wheel: scroll (iOS adds the momentum itself)
@@ -306,13 +308,142 @@ or over the local network. Gestures are sent when you release the mouse button, 
 not follow the mouse live. A device with a passcode cannot be unlocked this way. The output of
 `xcodebuild` is in `~/Library/Logs/MirrorAct-Agent.log`.
 
+## Remote control (API and MCP)
+
+Experimental: scripts, tools and AI agents such as Claude Code see and control the mirrored
+devices over HTTP, either as REST calls or as the tools of an MCP server. Both offer the same
+tools, so an agent can open a device, take a screenshot, tap what it sees, type and check the
+result, while you watch it happen in the mirror window.
+
+<p align="center"><img src="docs/remote-settings.jpg" width="600" alt="Settings → Remote with the remote API turned on for this Mac, the masked token and the buttons that copy the setup for Claude Code and curl"></p>
+
+**Turning it on.** Turn on "Experimental features" under Settings → General, then "Allow remote
+control (API and MCP)" under Settings → Remote. The line below says where MirrorAct listens (port
+8790 unless you change it) or why it cannot, for example because another program uses the port.
+The first time, MirrorAct makes a token: a long random string starting with `mirroract_`, kept in
+your keychain and nowhere else. Every request must send it as `Authorization: Bearer <token>`.
+Show displays it and Copy copies it; New Token replaces it, after which every client needs the new
+one. "Copy
+Command" copies the setup for Claude Code and "Copy Example" a first curl call, both with the
+token.
+
+**Whoever has the token can control every mirrored device**: tap, type, read the screen and record
+it. Keep it secret, and make a new one if it got out. Turning the API off, or Device → Stop Remote
+Control, closes the port at once, and input that is still waiting is not played.
+
+**Only this Mac, or the network.** By default only programs on this Mac can connect (127.0.0.1 and
+::1). With "Reachable from other devices in the network" on, MirrorAct listens on every network
+interface, and other computers in your network that have the token can connect; the settings list
+the addresses. The connection is plain HTTP, so the token travels unencrypted: use this only in a
+network you trust. macOS may ask whether MirrorAct may accept incoming connections or use the local
+network; allow it for this.
+
+**From outside your network**, use a tunnel that adds HTTPS, and leave "Reachable from other
+devices in the network" off:
+
+- [Tailscale](https://tailscale.com): `tailscale serve --bg 8790` makes the API reachable as
+  `https://<your-mac>.<tailnet>.ts.net` for your own devices in your tailnet.
+- [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/):
+  `cloudflared tunnel --url http://127.0.0.1:8790` gives a public HTTPS address for a quick try;
+  for lasting use a named tunnel, ideally behind Cloudflare Access. On the internet, the token is
+  all that stands between strangers and your devices.
+
+Never forward the port on your router: the token would cross the internet in plain text. Behind a
+tunnel every request comes from 127.0.0.1, so ten requests with a wrong token within a minute, from
+anyone, block every request without the right token for a minute; clients with the right token
+are not affected.
+
+### Tools
+
+`{device}` is an id from `list_devices`, or `current` while exactly one device is mirrored (an MCP
+client may then leave `device` out).
+
+| Tool | REST | What it does |
+|---|---|---|
+| `list_devices` | `GET /v1/devices` | The devices MirrorAct mirrors or can open: id, name, platform, connection, state, control, screen size, buttons |
+| `open_device` | `POST /v1/devices/{device}/open` | Mirrors a connected iPhone or iPad on a cable, or an Android phone, and waits until its picture is live |
+| `close_device` | `POST /v1/devices/{device}/close` | Closes the mirror window |
+| `screenshot` | `GET /v1/devices/{device}/screenshot` | The screen as JPEG (`format=png` for PNG, `size=full` for the full resolution, `deviceFrame=true` with frame and background) |
+| `tap` | `POST /v1/devices/{device}/tap` | Taps at `x`, `y`, or on the visible `text`; a `duration` of 0.5 s or more is a long press |
+| `swipe` | `POST /v1/devices/{device}/swipe` | Moves a finger from `fromX`, `fromY` to `toX`, `toY` in `duration` seconds |
+| `scroll` | `POST /v1/devices/{device}/scroll` | Scrolls calmly in `direction` (up, down, left, right) by `amount` of the screen |
+| `type_text` | `POST /v1/devices/{device}/type` | Types `text` into the focused field; `submit` presses Return afterwards |
+| `press_key` | `POST /v1/devices/{device}/key` | Presses return, backspace, delete or tab, `count` times |
+| `press_button` | `POST /v1/devices/{device}/button` | Home, back, recents, notifications, volume, power or rotate, as far as the device has them |
+| `read_text` | `GET /v1/devices/{device}/text` | The text on the screen, line by line with its position (text recognition on the Mac) |
+| `ui_tree` | `GET /v1/devices/{device}/ui` | The elements on the screen from the accessibility hierarchy: type, label, value, id, position |
+| `start_recording` | `POST /v1/devices/{device}/recording/start` | Starts a screen recording on the Mac, framed as set in MirrorAct |
+| `stop_recording` | `POST /v1/devices/{device}/recording/stop` | Stops it and returns the path of the file on the Mac's desktop |
+
+**Positions** are pixels of the picture `screenshot` returns by default, (0, 0) at the top left; it
+is the device's screen scaled down to at most 1568 pixels on the long side and about 1.15
+megapixels, so that a language model's positions fit the picture it was shown. `list_devices`
+names the size. With `normalized=true`, positions are fractions from 0 to 1 instead. A screenshot,
+`read_text` and `ui_tree` wait until the screen shows the result of the last input.
+
+### REST
+
+Arguments go in the query, as a form (`curl -d`) or as JSON. Errors come with their HTTP status
+and `{"error": {"kind": …, "message": …}}`; `GET /v1` lists every route.
+
+```bash
+TOKEN=mirroract_…   # from Settings → Remote
+API=http://127.0.0.1:8790/v1
+
+curl -H "Authorization: Bearer $TOKEN" $API/devices
+curl -H "Authorization: Bearer $TOKEN" -o screen.jpg $API/devices/current/screenshot
+curl -H "Authorization: Bearer $TOKEN" -d x=200 -d y=640 $API/devices/current/tap
+curl -H "Authorization: Bearer $TOKEN" -d text=Settings $API/devices/current/tap
+curl -H "Authorization: Bearer $TOKEN" --data-urlencode "text=Hello from the Mac" -d submit=true $API/devices/current/type
+```
+
+### MCP
+
+The MCP server is at `http://127.0.0.1:8790/mcp` (Streamable HTTP, without sessions). Claude Code
+adds it with the command "Copy Command" copies:
+
+```bash
+claude mcp add --transport http mirroract http://127.0.0.1:8790/mcp --header "Authorization: Bearer <token>"
+```
+
+Other clients that speak Streamable HTTP get the same address and the header
+`Authorization: Bearer <token>`; MirrorAct does not offer OAuth, so the header has to be set in the
+client's configuration. A client that only starts local programs (stdio) can reach it through a bridge such as
+[mcp-remote](https://www.npmjs.com/package/mcp-remote), given the address and the header.
+
+### Good to know
+
+- **iPhone and iPad** can be controlled through the API only with the control agent set up (see
+  [Controlling an iPhone or iPad](#controlling-an-iphone-or-ipad)); screenshots, `read_text` and
+  `list_devices` work without it. The API starts control by itself when a tool needs it, also with
+  "Start control when a device connects" turned off; the first start can take up to a minute. If it
+  fails, the call answers with the reason and the mirror window shows it as a notice, not as an
+  alert. `open_device` opens an iPhone or iPad on a cable once MirrorAct has camera and
+  microphone access (open it once yourself and allow both); over AirPlay, start Screen Mirroring on the device.
+- **Android:** `type_text` types plain ASCII text directly; other text (umlauts, emoji, other
+  scripts) goes through the phone's clipboard, which it replaces.
+- **In the mirror window**, a small badge "Remote control" shows for ten seconds after a program
+  acted on the device. A device opened through the API gets its window without MirrorAct taking
+  the keyboard from the app you work in.
+- Requests from web pages and browsers (recognized by their `Origin` and `Sec-Fetch-*` headers) are
+  refused, so a page in your browser cannot reach the API. After ten requests with a missing or
+  wrong token within a minute, that address gets 429 for a minute on every request without the
+  right token; a client with the right token is never locked out.
+- MirrorAct serves at most 32 connections at once, at most 8 of them from one other computer, and
+  a new connection must send its first request within 10 seconds. A call stops when its client
+  closes the connection, for example after a timeout of its own.
+- Recordings land on the Mac's desktop, like ⌘R. Every call is written to the log
+  (`~/Library/Logs/MirrorAct.log`), without the token and without text from the screen; refused requests at most once a minute per
+  address and reason.
+
 ## Privacy
 
 MirrorAct works locally and has no telemetry. It sends no data anywhere unless you choose a
-language model service for "Translate" (see below). Network access is limited to the AirPlay
-receiver on your local network and over AWDL, to adb for Android phones (by cable, or on your local
-network when you use Wi-Fi), while you control an iPhone or iPad to the agent on that device, and
-to that service.
+language model service for "Translate" (see below) or a program asks for it through the remote API.
+Network access is limited to the AirPlay receiver on your local network and over AWDL, to adb for
+Android phones (by cable, or on your local network when you use Wi-Fi), while you control an iPhone
+or iPad to the agent on that device, to that service, and, while the remote API is on, to the
+programs that connect to it.
 
 Text recognition runs on your Mac, and "Text" only copies to the clipboard. "Translate" runs on
 your Mac too by default ("This Mac"): nothing of the screen leaves it, and macOS downloads the
@@ -323,6 +454,12 @@ network, the mirror window says where the text goes. What the service does with 
 terms. Test sends the word "Hello", and Load the list asks the service for its models. A server of
 your own at an address on your Mac or in your network (Ollama, LM Studio, Custom) keeps the text
 there. The API key stays in your keychain and goes only to that service, with its requests.
+
+The remote API is off until you turn it on. Then MirrorAct answers programs on your Mac – or, if
+you allow it, in your network – that send the token, and hands them what they ask for: the device
+list, screenshots, the text and the UI elements on the screen, and the paths of recordings, which
+stay on your Mac. MirrorAct sends nothing on its own; what a client does with what it gets is up to
+the client, and an AI agent passes it on to its model provider. The token stays in your keychain.
 
 ## Legal
 
