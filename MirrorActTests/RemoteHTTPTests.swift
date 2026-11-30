@@ -139,18 +139,43 @@ final class RemoteHTTPTests: RemoteServerTestCase {
     }
 
     @MainActor
-    func testTenFailedLoginsBlockTheClientForAMinute() async throws {
+    func testTenWrongTokensBlockOnlyRequestsWithoutTheRightOne() async throws {
         let (_, _, port) = try await startServer()
         for _ in 0..<10 {
             try await assertEqual(try await send("GET", "/v1", port: port, token: "guess").status, 401)
         }
-        let reply = try await send("GET", "/v1", port: port)
+        let reply = try await send("GET", "/v1", port: port, token: "guess")
         XCTAssertEqual(reply.status, 429)
         XCTAssertEqual(reply.errorKind, "tooManyRequests")
         let retryAfter = try XCTUnwrap(Int(reply.headers["retry-after"] ?? ""))
         XCTAssertTrue((59...60).contains(retryAfter), "\(retryAfter)")
+        try await assertEqual(try await send("GET", "/v1", port: port, token: nil).status, 429)
+        // a client with the right token on the same address is never locked out, and ends no block
+        try await assertEqual(try await send("GET", "/v1", port: port).status, 200)
+        try await assertEqual(try await send("GET", "/v1", port: port, token: "guess").status, 429)
         // the block is for that address: ::1 is another client
-        try await assertEqual(try await send("GET", "/v1", port: port, host: "[::1]").status, 200)
+        try await assertEqual(try await send("GET", "/v1", port: port, host: "[::1]", token: "guess").status, 401)
+    }
+
+    @MainActor
+    func testEveryRefusalClosesTheConnection() async throws {
+        let (_, _, port) = try await startServer()
+        func refused(_ headers: String) async throws -> HTTPReply {
+            let connection = RawHTTPConnection(port: port)
+            try await connection.open()
+            try await connection.send("GET /v1 HTTP/1.1\r\nHost: x\r\n\(headers)\r\n")
+            let reply = try await connection.readResponse()
+            XCTAssertEqual(reply.headers["connection"], "close", headers)
+            try await connection.waitUntilClosed()
+            return reply
+        }
+        try await assertEqual(try await refused("").status, 401)
+        try await assertEqual(try await refused("Origin: http://evil.example\r\n").status, 403)
+        try await assertEqual(try await refused("Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: no-cors\r\n").status, 403)
+        for _ in 0..<9 {
+            _ = try await refused("Authorization: Bearer guess\r\n")
+        }
+        try await assertEqual(try await refused("Authorization: Bearer guess\r\n").status, 429)
     }
 
     @MainActor
@@ -168,8 +193,39 @@ final class RemoteHTTPTests: RemoteServerTestCase {
         }
         try await assertEqual(try await send("GET", "/mcp", port: port, headers: ["Origin": "http://localhost:3000"]).status, 403)
         XCTAssertTrue(toolbox.calls.isEmpty)
-        // a page does not count as a failed login
+        // a page does not count as a failed login: 13 requests, and a wrong token is still 401
+        try await assertEqual(try await send("GET", "/v1", port: port, token: "guess").status, 401)
         try await assertEqual(try await send("GET", "/v1", port: port).status, 200)
+    }
+
+    @MainActor
+    func testARequestFromABrowserWithoutAnOriginIsRefused() async throws {
+        let (_, toolbox, port) = try await startServer()
+        // what an <img> or a no-cors fetch of a page sends: no Origin, but Fetch Metadata
+        let image = ["Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"]
+        for _ in 0..<12 {
+            let reply = try await send("GET", "/v1/devices/x", port: port, token: nil, headers: image)
+            XCTAssertEqual(reply.status, 403)
+            XCTAssertEqual(reply.errorKind, "forbidden")
+        }
+        // also with the token, and for a link that is followed or an address typed in
+        try await assertEqual(try await send("GET", "/v1", port: port, headers: image).status, 403)
+        try await assertEqual(try await send("GET", "/v1", port: port, token: nil,
+                                             headers: ["Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"]).status, 403)
+        XCTAssertTrue(toolbox.calls.isEmpty)
+        // none of them counted as a failed login
+        try await assertEqual(try await send("GET", "/v1", port: port, token: "guess").status, 401)
+    }
+
+    @MainActor
+    func testTheFetchMetadataOfNodeIsNoBrowser() async throws {
+        let (_, _, port) = try await startServer()
+        // Node's fetch, which MCP clients use, sends Sec-Fetch-Mode: cors by itself
+        try await assertEqual(try await send("POST", "/mcp", port: port,
+                                             headers: ["Sec-Fetch-Mode": "cors", "Content-Type": "application/json"],
+                                             body: Data(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.utf8)).status, 200)
+        try await assertEqual(try await send("GET", "/v1", port: port,
+                                             headers: ["Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "cors"]).status, 200)
     }
 
     @MainActor
