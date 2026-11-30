@@ -419,6 +419,23 @@ final class RemoteToolboxTests: XCTestCase {
         XCTAssertEqual(fake.keyCodes.last, 36)
     }
 
+    /// Windows line breaks and a lone "\r" are one Return each, as "\n" is, on every device
+    func testLineBreaksOfEveryKindAreOneReturn() async throws {
+        let session = try addSession()
+        let result = try await toolbox.call("type_text", arguments: ["text": "one\r\ntwo\rthree\nfour"])
+        XCTAssertEqual(control(of: session).pasted, ["one\ntwo\nthree\nfour"])
+        XCTAssertEqual(result.structured?["characters"], 18)
+        XCTAssertEqual(DeviceInput.normalizingLineBreaks("a\r\n\r\nb\r\rc\n"), "a\n\nb\n\nc\n")
+        XCTAssertEqual(AndroidControl.textSteps(DeviceInput.normalizingLineBreaks("x\r\n\ry")),
+                       [.type("x"), .key(66), .key(66), .type("y")])
+    }
+
+    /// What the agent of an iPhone types for the keys: delete deletes forwards
+    /// (XCUIKeyboardKey.forwardDelete), backspace backwards
+    func testTheKeysOfAnIPhone() {
+        XCTAssertEqual(DeviceKey.allCases.map(IOSControl.character(for:)), ["\n", "\u{8}", "\u{F728}", "\t"])
+    }
+
     func testInputTheDeviceRefusesFailsWithItsReason() async throws {
         let session = try addSession()
         control(of: session).takesKeys = false

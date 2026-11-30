@@ -336,16 +336,9 @@ final class IOSControl: @preconcurrency DeviceControl {
         case let .gesture(points):
             commands = [.touch(points.map { TouchPoint(x: $0.x, y: $0.y, time: $0.time) }, landscape: landscape)]
         case let .text(text):
-            commands = [.text(text)]
+            commands = [.text(DeviceInput.normalizingLineBreaks(text))]
         case let .key(key, count):
-            // the characters `key(_:)` sends for these keys
-            let character = switch key {
-            case .return: "\n"
-            case .backspace: "\u{8}"
-            case .delete: "\u{7F}"
-            case .tab: "\t"
-            }
-            commands = [.text(String(repeating: character, count: max(1, count)))]
+            commands = [.text(String(repeating: Self.character(for: key), count: max(1, count)))]
         case let .button(button):
             commands = self.commands(for: button)
         }
@@ -356,6 +349,18 @@ final class IOSControl: @preconcurrency DeviceControl {
             // a call that was cancelled (its client went away, the API was turned off) stops here
             try Task.checkCancellation()
             _ = try await run(command)
+        }
+    }
+
+    /// What the agent types for a key of the remote API: the characters `key(_:)` sends for
+    /// Return, ⌫ and Tab. Delete is the key that deletes forwards, XCUIKeyboardKey.forwardDelete;
+    /// "\u{7F}" is XCUIKeyboardKey.delete, which deletes backwards.
+    nonisolated static func character(for key: DeviceKey) -> String {
+        switch key {
+        case .return: "\n"
+        case .backspace: "\u{8}"
+        case .delete: "\u{F728}"
+        case .tab: "\t"
         }
     }
 

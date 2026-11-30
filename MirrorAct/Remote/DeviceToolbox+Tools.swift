@@ -170,7 +170,8 @@ extension DeviceToolbox {
 
     func typeText(_ arguments: RemoteArguments) async throws -> RemoteToolResult {
         let session = try session(arguments)
-        let text = arguments.string("text") ?? ""
+        // Windows line breaks and lone "\r" are one Return, as "\n" is, on every device
+        let text = DeviceInput.normalizingLineBreaks(arguments.string("text") ?? "")
         let submit = arguments.bool("submit")
         guard !text.isEmpty || submit else {
             throw RemoteToolError(.invalidArguments, "text of type_text is empty.")

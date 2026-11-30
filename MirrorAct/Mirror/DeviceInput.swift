@@ -16,6 +16,15 @@ enum DeviceInput: Equatable {
     case button(DeviceButton)
 }
 
+extension DeviceInput {
+    /// `text` with Windows ("\r\n") and old Mac ("\r") line breaks as "\n": one Return per line
+    /// break on every device. The agent of an iPhone types "\r" as a Return of its own, so a
+    /// "\r\n" would be two there.
+    static func normalizingLineBreaks(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+}
+
 /// A point of a gesture: 0…1 like `DeviceControl.touch` (oriented like the video), `time` in
 /// seconds since the finger went down
 struct GesturePoint: Equatable {
