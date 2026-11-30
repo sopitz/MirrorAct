@@ -28,8 +28,10 @@ enum RemoteToolCatalog {
         let byLongSide = maxLongSide / max(size.width, size.height)
         let byPixels = (maxPixels / (size.width * size.height)).squareRoot()
         let scale = min(1, byLongSide, byPixels)
-        return CGSize(width: max(1, (size.width * scale).rounded(.down)),
-                      height: max(1, (size.height * scale).rounded(.down)))
+        // a side scaled to exactly the limit can come out a hair below it (2340 × 1568/2340 =
+        // 1567.9999…): the small allowance keeps it from losing a whole pixel
+        return CGSize(width: max(1, (size.width * scale + 0.001).rounded(.down)),
+                      height: max(1, (size.height * scale + 0.001).rounded(.down)))
     }
 
     // MARK: Tools

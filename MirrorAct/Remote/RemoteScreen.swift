@@ -12,24 +12,35 @@ enum RemoteScreen {
     // MARK: Waiting for the result of an input
 
     /// The longest wait after an input for the picture to show its result: long enough for the
-    /// usual transitions of iOS and Android (a third to half a second) plus the delay of the
-    /// video, short enough not to keep a caller waiting on a screen that does not change
-    static let settleLimit: TimeInterval = 1
-    /// The picture counts as settled once it stayed the same this long
-    static let stillFor: TimeInterval = 0.1
+    /// usual transitions of iOS and Android and for an app that opens, plus the delay of the
+    /// video, short enough not to keep a caller waiting on a screen that keeps moving
+    static let settleLimit: TimeInterval = 2
+    /// No frame before this long after the input counts: the device takes a moment to show an
+    /// input at all. On a Samsung A27 typed text appeared only after the first frames that
+    /// followed the input, and a screenshot that took them showed the field still empty.
+    static let minimumWait: TimeInterval = 0.35
+    /// The picture counts as settled once it stayed the same this long. A tenth of a second was
+    /// too short: the A27 showed the blank first picture of an app that opens for longer.
+    static let stillFor: TimeInterval = 0.25
     static let pollInterval: TimeInterval = 0.05
 
     /// The device's latest frame once it shows the result of an input that ended at `inputEnd`
-    /// (host time): a frame that arrived after the input, and that stayed the same for
-    /// `stillFor` (Android repeats its last frame while nothing changes; an iPhone sends none).
-    /// Returns at the latest `settleLimit` after the input; at once without an input.
+    /// (host time): a frame that arrived after the input, seen no earlier than `minimumWait`
+    /// after it, and that stayed the same for `stillFor` (Android repeats its last frame while
+    /// nothing changes; an iPhone sends none). Returns at the latest `settleLimit` after the
+    /// input; at once without an input.
     @MainActor
     static func settledFrame(of sink: FrameSink, after inputEnd: CMTime?,
                              now: () -> CMTime = { MirrorRecorder.now }) async -> CVPixelBuffer? {
         guard let inputEnd, inputEnd.isValid else { return sink.latestSource ?? sink.latest }
         let deadline = CMTimeAdd(inputEnd, CMTime(seconds: settleLimit, preferredTimescale: 1000))
+        let earliest = CMTimeAdd(inputEnd, CMTime(seconds: minimumWait, preferredTimescale: 1000))
         var still: (thumbnail: LumaImage, since: CMTime)?
         while now() < deadline {
+            guard now() >= earliest else {
+                try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
+                continue
+            }
             let arrival = sink.latestArrival
             // cells of about 12 pixels of a phone frame: enough to see a page move or a control
             // change, and quick to compare on the main thread every few hundredths of a second

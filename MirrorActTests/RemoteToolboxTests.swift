@@ -519,6 +519,25 @@ final class RemoteToolboxTests: XCTestCase {
         XCTAssertLessThan(waited, RemoteScreen.settleLimit)
     }
 
+    /// A frame that follows the input at once can still show the screen before it: the device
+    /// takes a moment to show an input (typed text on a Samsung A27). The screenshot shows what
+    /// came after that moment.
+    func testAScreenshotAfterAnInputSkipsTheFramesOfTheFirstMoment() async throws {
+        let session = try addSession(gray: 40)
+        _ = try await toolbox.call("tap", arguments: ["x": 1, "y": 1])
+        let sink = session.sink
+        for (delay, gray) in [(0.05, 100), (0.45, 220)] {
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                if let next = try? TestFrames.blank(width: 600, height: 1200, format: kCVPixelFormatType_32BGRA,
+                                                    gray: UInt8(gray)) {
+                    sink.push(next)
+                }
+            }
+        }
+        let result = try await toolbox.call("screenshot", arguments: ["format": "png"])
+        XCTAssertEqual(Int(gray(try decode(result).image)), 220, accuracy: 3)
+    }
+
     /// Without a new frame the screenshot waits at most `settleLimit` after the input, and not
     /// at all once that has passed
     func testAScreenshotOfAStillScreenWaitsOnlyALittle() async throws {

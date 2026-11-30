@@ -235,6 +235,22 @@ final class RemoteUITreeTests: XCTestCase {
 
 /// How the screen space, the arguments and Android's text work, without a session
 final class RemoteScreenSpaceTests: XCTestCase {
+    /// The sizes a language model sees: within Claude's limits, never a pixel short of them
+    func testTheScreenSpaceKeepsTheWholeLongSide() {
+        // Samsung A27: 1568/2340 times 2340 came out as 1567 before
+        XCTAssertEqual(RemoteToolCatalog.screenSize(forVideo: CGSize(width: 1080, height: 2340)),
+                       CGSize(width: 723, height: 1568))
+        XCTAssertEqual(RemoteToolCatalog.screenSize(forVideo: CGSize(width: 1170, height: 2532)),
+                       CGSize(width: 724, height: 1568))
+        XCTAssertEqual(RemoteToolCatalog.screenSize(forVideo: CGSize(width: 2340, height: 1080)),
+                       CGSize(width: 1568, height: 723))
+        // an iPad: the number of pixels is the tighter limit
+        let pad = RemoteToolCatalog.screenSize(forVideo: CGSize(width: 2048, height: 2732))
+        XCTAssertLessThanOrEqual(pad.width * pad.height, RemoteToolCatalog.maxPixels)
+        XCTAssertEqual(RemoteToolCatalog.screenSize(forVideo: CGSize(width: 640, height: 480)),
+                       CGSize(width: 640, height: 480), "never scaled up")
+    }
+
     func testPixelsAndFractionsConvertBothWays() throws {
         let space = RemoteScreenSpace(video: CGSize(width: 600, height: 1200))
         XCTAssertEqual(space.size, CGSize(width: 600, height: 1200))
