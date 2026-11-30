@@ -2706,18 +2706,18 @@
         }
       }
     },
-    "Turns on functions that are still being tried out and can go wrong. At present these are “Text” and “Translate” in the tool rail, which copy and translate the text on the mirrored screen; their settings are under “Text”." : {
+    "Turns on functions that are still being tried out and can go wrong. At present these are “Text” and “Translate” in the tool rail, which copy and translate the text on the mirrored screen, and the remote API, through which programs and AI agents control the mirrored devices; their settings are under “Text” and “Remote”." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schaltet Funktionen ein, die noch erprobt werden und bei denen etwas schiefgehen kann. Zurzeit sind das «Text» und «Übersetzen» in der Werkzeugleiste: Sie kopieren und übersetzen den Text auf dem gespiegelten Bildschirm; ihre Einstellungen stehen unter «Text»."
+            "value" : "Schaltet Funktionen ein, die noch erprobt werden und bei denen etwas schiefgehen kann. Zurzeit sind das «Text» und «Übersetzen» in der Werkzeugleiste: Sie kopieren und übersetzen den Text auf dem gespiegelten Bildschirm; dazu die Fernsteuerung, über die Programme und KI-Agenten die gespiegelten Geräte bedienen. Ihre Einstellungen stehen unter «Text» und «Fernsteuerung»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "开启仍在试验中、可能会出错的功能。目前包括工具栏中的“文本”和“翻译”，它们可复制和翻译镜像屏幕上的文本；相关设置位于“文本”下。"
+            "state" : "needs_review",
+            "value" : "开启仍在试验中、可能会出错的功能。目前包括工具栏中的“文本”和“翻译”，它们可复制和翻译镜像屏幕上的文本；以及远程 API，程序和 AI 代理可通过它控制镜像的设备。相关设置位于“文本”和“远程控制”下。"
           }
         }
       }
@@ -6370,6 +6370,486 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“翻译”已关闭 — 新连接耗时过长"
+          }
+        }
+      }
+    },
+    "Remote" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fernsteuerung"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "远程控制"
+          }
+        }
+      }
+    },
+    "Experimental: the remote API is still being tried out and can go wrong." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimentell: Die Fernsteuerung wird noch erprobt, dabei kann etwas schiefgehen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "实验性功能：远程 API 仍在试验中，可能会出错。"
+          }
+        }
+      }
+    },
+    "Allow remote control (API and MCP)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fernsteuerung erlauben (API und MCP)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "允许远程控制（API 和 MCP）"
+          }
+        }
+      }
+    },
+    "Programs and AI agents that have the token can then see and control the mirrored devices, through REST calls or as an MCP server." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programme und KI-Agenten mit dem Token können dann die gespiegelten Geräte sehen und bedienen, über REST-Aufrufe oder als MCP-Server."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "持有令牌的程序和 AI 代理随后即可查看并控制镜像的设备，方式为 REST 调用或 MCP 服务器。"
+          }
+        }
+      }
+    },
+    "Network" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Netzwerk"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "网络"
+          }
+        }
+      }
+    },
+    "Reachable from other devices in the network" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für andere Geräte im Netzwerk erreichbar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "允许网络中的其他设备访问"
+          }
+        }
+      }
+    },
+    "Off, only programs on this Mac can connect. On, so can devices in your network that have the token; the connection is not encrypted. From outside your network, use a tunnel such as Tailscale or Cloudflare Tunnel (see the README), never a plain port forward." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus: Nur Programme auf diesem Mac können sich verbinden. Ein: Auch Geräte im eigenen Netzwerk, die das Token haben; die Verbindung ist nicht verschlüsselt. Von ausserhalb des Netzwerks über einen Tunnel wie Tailscale oder Cloudflare Tunnel (siehe README), nie über eine einfache Portweiterleitung."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "关闭时，只有这台 Mac 上的程序可以连接。开启时，网络中持有令牌的设备也可以连接；连接不加密。如需从网络外部访问，请使用 Tailscale 或 Cloudflare Tunnel 等隧道（参见 README），切勿直接进行端口转发。"
+          }
+        }
+      }
+    },
+    "Port" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "端口"
+          }
+        }
+      }
+    },
+    "Apply" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übernehmen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "应用"
+          }
+        }
+      }
+    },
+    "Choose a port from 1024 to 65535." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einen Port von 1024 bis 65535 wählen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "请选择 1024 到 65535 之间的端口。"
+          }
+        }
+      }
+    },
+    "Listening on port %lld – only programs on this Mac can connect." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bereit auf Port %lld – nur Programme auf diesem Mac können sich verbinden."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "正在端口 %lld 上监听 — 仅限这台 Mac 上的程序连接。"
+          }
+        }
+      }
+    },
+    "Listening on port %lld – also for other devices in the network." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bereit auf Port %lld – auch für andere Geräte im Netzwerk."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "正在端口 %lld 上监听 — 网络中的其他设备也可连接。"
+          }
+        }
+      }
+    },
+    "Listening on port %lld – also for other devices in the network, at %@." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bereit auf Port %lld – auch für andere Geräte im Netzwerk, unter %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "正在端口 %lld 上监听 — 网络中的其他设备也可通过 %@ 连接。"
+          }
+        }
+      }
+    },
+    "Port %lld is in use by another program – choose another port." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port %lld wird von einem anderen Programm belegt – einen anderen Port wählen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "端口 %lld 已被其他程序占用 — 请选择其他端口。"
+          }
+        }
+      }
+    },
+    "MirrorAct can’t listen on port %lld: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MirrorAct kann Port %lld nicht öffnen: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "MirrorAct 无法在端口 %lld 上监听：%@"
+          }
+        }
+      }
+    },
+    "The token could not be read from the keychain – make a new one below." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Token konnte nicht aus dem Schlüsselbund gelesen werden – unten ein neues erstellen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "无法从钥匙串读取令牌 — 请在下方生成新令牌。"
+          }
+        }
+      }
+    },
+    "Token" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "令牌"
+          }
+        }
+      }
+    },
+    "The token could not be stored in the keychain. It works until MirrorAct quits." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Token konnte nicht im Schlüsselbund gesichert werden. Es gilt, bis MirrorAct beendet wird."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "无法将令牌保存到钥匙串。在 MirrorAct 退出前该令牌仍然有效。"
+          }
+        }
+      }
+    },
+    "Hide" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausblenden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "隐藏"
+          }
+        }
+      }
+    },
+    "Copied" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopiert"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "已复制"
+          }
+        }
+      }
+    },
+    "New Token …" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neues Token …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新令牌…"
+          }
+        }
+      }
+    },
+    "Replace the token?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token ersetzen?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "要替换令牌吗？"
+          }
+        }
+      }
+    },
+    "New Token" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neues Token"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新令牌"
+          }
+        }
+      }
+    },
+    "Every client that uses the current token stops working until you give it the new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeder Client mit dem bisherigen Token funktioniert erst wieder, wenn er das neue erhält."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "所有使用当前令牌的客户端将无法工作，直到为其提供新令牌。"
+          }
+        }
+      }
+    },
+    "Set up a client" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Client einrichten"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "设置客户端"
+          }
+        }
+      }
+    },
+    "Copy Command" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Befehl kopieren"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "复制命令"
+          }
+        }
+      }
+    },
+    "Copy Example" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beispiel kopieren"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "复制示例"
+          }
+        }
+      }
+    },
+    "The copied text contains the token. Other MCP clients connect to %@ with the header “Authorization: Bearer” and the token." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der kopierte Text enthält das Token. Andere MCP-Clients verbinden sich mit %@, mit dem Header «Authorization: Bearer» und dem Token."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "复制的文本包含令牌。其他 MCP 客户端可连接到 %@，并附带请求头“Authorization: Bearer”和令牌。"
+          }
+        }
+      }
+    },
+    "Whoever has the token can control every mirrored device: tap, type, read the screen and record it. Keep it secret, and make a new one if it got out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wer das Token hat, kann jedes gespiegelte Gerät bedienen: tippen, schreiben, den Bildschirm lesen und aufnehmen. Das Token geheim halten und ein neues erstellen, falls es nach aussen gelangt ist."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "持有令牌的人可以控制所有镜像的设备：轻点、输入、读取屏幕内容并录制。请妥善保管令牌；如有泄露，请生成新令牌。"
+          }
+        }
+      }
+    },
+    "Remote control in the README" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fernsteuerung im README"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "README 中的远程控制说明"
           }
         }
       }

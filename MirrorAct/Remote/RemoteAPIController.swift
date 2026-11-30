@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Combine
+import Darwin
 import Foundation
 
 /// Runs the remote API the way the settings say (Settings → Remote): owns the device toolbox and
@@ -163,6 +164,26 @@ final class RemoteAPIController: ObservableObject {
     func stopRemoteControl() {
         Log.info("Remote API: stopped from the menu")
         settings.remoteAPIEnabled = false
+    }
+
+    /// The IPv4 addresses other devices in the network can reach this Mac at (Wi-Fi, Ethernet,
+    /// a VPN such as Tailscale), for the settings; without loopback and self-assigned addresses
+    static func networkAddresses() -> [String] {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let first else { return [] }
+        defer { freeifaddrs(first) }
+        var addresses: [String] = []
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let flags = Int32(entry.pointee.ifa_flags)
+            guard let address = entry.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
+                  flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_LOOPBACK == 0 else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0,
+                              NI_NUMERICHOST) == 0 else { continue }
+            let text = String(cString: host)
+            if !text.hasPrefix("169.254."), !addresses.contains(text) { addresses.append(text) }
+        }
+        return addresses
     }
 
     // MARK: Activity

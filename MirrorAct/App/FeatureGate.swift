@@ -37,7 +37,7 @@ struct FeatureGate: Equatable {
 
     /// The tabs of the settings window; the raw value is what `settingsTab` stores
     enum SettingsTab: String, CaseIterable {
-        case general, design, text
+        case general, design, text, remote
     }
 
     /// Whether `feature` is there: every function in `Feature` is experimental
@@ -60,12 +60,13 @@ struct FeatureGate: Equatable {
             switch tab {
             case .general, .design: return true
             case .text: return allows(.textOnScreen)
+            case .remote: return allows(.remoteAPI)
             }
         }
     }
 
     /// The tab the settings window shows for the stored selection: a tab that is not there (the
-    /// Text tab with the setting off) or an unknown one falls back to General
+    /// Text or the Remote tab with the setting off) or an unknown one falls back to General
     func settingsTab(forStored stored: String) -> SettingsTab {
         guard let tab = SettingsTab(rawValue: stored), settingsTabs.contains(tab) else { return .general }
         return tab
