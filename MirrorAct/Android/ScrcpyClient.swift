@@ -84,6 +84,14 @@ final class ScrcpyClient: @unchecked Sendable {
         }
     }
 
+    /// Returns once every control message sent so far has been written to the socket (or dropped
+    /// because the connection is gone): the remote API waits for its input with this
+    func sent() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            writeQueue.async { continuation.resume() }
+        }
+    }
+
     // MARK: Connection setup
 
     private func connect() throws {

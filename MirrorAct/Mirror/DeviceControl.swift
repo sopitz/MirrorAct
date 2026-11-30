@@ -30,6 +30,10 @@ protocol DeviceControl: AnyObject {
     func press(_ button: DeviceButton)
     /// Paste text from the Mac's clipboard (⌘V)
     func paste(_ text: String)
+
+    /// Plays `input` as a whole and returns once the device has carried it out (the remote API).
+    /// Default: `replay`, through the methods above with real delays (DeviceInput.swift).
+    @MainActor func perform(_ input: DeviceInput) async throws
 }
 
 extension DeviceControl {
