@@ -311,7 +311,9 @@ final class MirrorSession: ObservableObject, Identifiable {
         }
     }
 
-    func stopRecording() {
+    /// `completion` (on the main thread) once the file is written, for the remote API, which
+    /// returns its path; not called when nothing is being recorded
+    func stopRecording(completion: ((Result<URL, Error>) -> Void)? = nil) {
         guard let recorder = sink.recorder else { return }
         sink.recorder = nil
         recordingStartedAt = nil
@@ -325,6 +327,7 @@ final class MirrorSession: ObservableObject, Identifiable {
                 Log.error("Recording: \(error.localizedDescription)")
                 self?.showToast(String(localized: "Recording failed"))
             }
+            completion?(result)
         }
     }
 

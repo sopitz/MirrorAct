@@ -248,7 +248,8 @@ final class AppModel: ObservableObject {
     private var androidAudio: [String: AACAudioPlayer] = [:]
     private var rememberedAndroid: Set<String> = []
 
-    private static func androidKey(_ device: AndroidDeviceMonitor.Device) -> String { "android:\(device.stableID)" }
+    /// the id of the device's window and session (the remote API names devices by it too)
+    static func androidKey(_ device: AndroidDeviceMonitor.Device) -> String { "android:\(device.stableID)" }
 
     func isMirroring(androidDevice device: AndroidDeviceMonitor.Device) -> Bool {
         openSessionIDs.contains(Self.androidKey(device))
@@ -436,6 +437,26 @@ final class AppModel: ObservableObject {
 
     func windowClosed(_ controller: MirrorWindowController) {
         controllers.removeValue(forKey: controller.session.id)
+    }
+
+    // MARK: Remote API
+
+    /// The sessions of the open mirror windows, ordered by id (`DeviceToolbox`)
+    var openSessions: [MirrorSession] {
+        controllers.values.map(\.session).sorted { $0.id < $1.id }
+    }
+
+    /// Closes the mirror window of a session the way its close button does; false if none is open
+    @discardableResult
+    func closeMirror(sessionID: String) -> Bool {
+        guard let controller = controllers[sessionID] else { return false }
+        controller.close()
+        return true
+    }
+
+    /// The adb serial a mirrored Android device streams over right now (cable or Wi-Fi)
+    func androidSerial(forSession id: String) -> String? {
+        androidClients[id]?.serial
     }
 
     // MARK: Edit / frame
