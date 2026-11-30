@@ -701,6 +701,13 @@ private final class ControlWorker: @unchecked Sendable {
             } catch {
                 item.completions.forEach { $0(.failure(error)) }
                 guard isCurrent(current) else { continue }
+                if case .source = command {
+                    // Reading the tree failed, most likely it took too long on a heavy screen. The
+                    // agent may still be busy with it and not answer the probe below in time, which
+                    // would end the control; the next input finds out whether the agent is gone.
+                    Log.error("Control: \(command.name) failed: \(error.localizedDescription)")
+                    continue
+                }
                 // an error during a gesture (e.g. device locked) is not a lost connection
                 if connection.isAlive() {
                     Log.error("Control: \(command.name) failed: \(error.localizedDescription)")
@@ -710,6 +717,11 @@ private final class ControlWorker: @unchecked Sendable {
             }
         }
     }
+
+    /// The longest the agent may take for the accessibility tree. The window's mouse and
+    /// keyboard wait behind it on this queue, so it is sent once, without a retry, and given up
+    /// after this long, while a heavy screen (a long web page) still fits.
+    static let sourceTimeout: Double = 30
 
     /// Attributes of the accessibility tree the remote API does not use: left out, they cost the
     /// agent nothing to work out (`frame` is the same as `rect`, as text)
@@ -740,7 +752,7 @@ private final class ControlWorker: @unchecked Sendable {
         case .source:
             let tree = try connection.request(
                 "GET", "/session/\(session)/source?format=json&excluded_attributes=\(Self.unusedSourceAttributes)",
-                timeout: 60)
+                timeout: Self.sourceTimeout, retry: false)
             // the screen in points (portrait) that the agent reported when the session opened
             return ["tree": tree.flatMap(JSONValue.init(any:)) ?? .null,
                     "screenWidth": .number(screen.width), "screenHeight": .number(screen.height)]
