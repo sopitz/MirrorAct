@@ -26,6 +26,8 @@ final class MirrorPanel: NSPanel {
 @MainActor
 final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     static let railGap: CGFloat = 10
+    /// how small and how large the device gets; 1 = point for point
+    static let zoomRange: ClosedRange<CGFloat> = 0.25...3
 
     let session: MirrorSession
     private let chrome = MirrorChrome()
@@ -37,7 +39,51 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     private var cancellables: Set<AnyCancellable> = []
     private var zoom: CGFloat = 1
     private var placed = false
-    private var resizeStartZoom: CGFloat = 1
+    /// the device the window was placed for (`MirrorSession.placementKey`)
+    private var placementKey: String?
+    /// The window is not in its place yet: the place was chosen before the device's shape was
+    /// known (its first frame was still to come), or it could not be taken while the window
+    /// presented, which leaves the hidden window where it is. It is chosen again with that
+    /// frame, or when the presentation ends. A place the user gives the window ends the wait
+    /// (`userChangedPlacement`).
+    private var placePending = false
+    /// The window is where the user put it: its size and place are kept for the next time
+    /// (`WindowPlacement`), and so is what becomes of them while the device is mirrored (it is
+    /// turned, the rail gets higher). True from when the user changes the window, or when it was
+    /// put back where it was left without having to be moved or made smaller. Not for a window
+    /// nobody touched, which is fitted and centered afresh every time, and not once the app or
+    /// the system had to put the window somewhere else (a display that is gone, another device
+    /// in the wireless window): what was kept then stays as it is until the user changes the
+    /// window again.
+    private var remembersPlacement = false
+    /// The last change was a frame the window got from outside (`frameChangedFromOutside`), not
+    /// kept yet; and whether the window was still to be put in its place before that frame.
+    private var movedFromOutside = false
+    private var pendingBeforeMove = false
+    private var placementSave: DispatchWorkItem?
+    /// When the displays last changed (`systemUptime`). The system moves windows then, and for
+    /// this long after it a frame from outside counts as the system's doing, not the user's.
+    private var displaysChanged: TimeInterval?
+    var displayChangeSpan: TimeInterval = 2
+    /// The frames of the displays, and what they were when the app last looked. The notification
+    /// about the displays also comes when only the Dock or the menu bar changed, and no window
+    /// is moved for that.
+    var displayFrames: () -> [CGRect] = { NSScreen.screens.map(\.frame) }
+    private var knownDisplays: [CGRect] = []
+    /// set while the app itself gives the window a frame, and the frame it gave it last: any
+    /// other frame is the user's doing, or the system's
+    private var settingFrame = false
+    private var appliedFrame: NSRect?
+    /// the size the window had when the device was last matched with it: the one the app gave
+    /// it, or one from the system that the device was fitted to
+    private var matchedSize: CGSize?
+    /// a drag of the device's outline: the zoom it began at, and where on the screen the corner
+    /// of the device is that stays put
+    private var resizeStart: (zoom: CGFloat, corner: CGPoint)?
+    /// a resize by the system (an edge of the window): the size it began at, how much higher
+    /// the window was than the device then (the rail can be the higher one), and the sides of
+    /// the window the drag has moved so far
+    private var liveResize: (start: CGSize, slack: CGFloat, width: Bool, height: Bool)?
     private(set) var presentation: PresentationWindow?
     var isPresenting: Bool { presentation != nil }
     private var hideTask: Task<Void, Never>?
@@ -79,7 +125,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         container.onHover = { [weak self] inside in self?.setHovering(inside) }
         window.contentView = container
 
-        frameView.onResizeDrag = { [weak self] phase, delta in self?.handleResizeDrag(phase, delta) }
+        frameView.onResizeDrag = { [weak self] phase, zone, delta in self?.resizeDrag(phase, zone, delta) }
         frameView.onMagnify = { [weak self] amount in self?.setZoom((self?.zoom ?? 1) * (1 + amount)) }
         frameView.onDragOut = { [weak self] event in self?.dragScreenshot(with: event) }
         frameView.menuProvider = { [weak self] in self?.contextMenu() }
@@ -87,7 +133,12 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         session.sink.attach(frameView.videoView.displayLayer)
 
         session.$frameSize.removeDuplicates().dropFirst().sink { [weak self] _ in
-            DispatchQueue.main.async { self?.applyLayout() }
+            DispatchQueue.main.async { self?.frameSizeChanged() }
+        }.store(in: &cancellables)
+        // A device's first frame: its shape is known now, also when it is the shape of the
+        // device that had the window before it, which changes no frame size.
+        session.$state.removeDuplicates().filter { $0 == .live }.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.settle() }
         }.store(in: &cancellables)
         session.$profile.removeDuplicates().dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.applyLayout() }
@@ -127,6 +178,13 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         chrome.$styleOpen.dropFirst().sink { [weak self] open in
             if !open { self?.scheduleHide() }
         }.store(in: &cancellables)
+        // quitting closes no window: what the last half second changed is kept here
+        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification).sink { [weak self] _ in
+            self?.savePlacement()
+        }.store(in: &cancellables)
+        knownDisplays = displayFrames()
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.displaysDidChange() }.store(in: &cancellables)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -183,11 +241,13 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func present() {
-        if !placed {
-            zoom = fittingZoom(maxZoom: 1)
-            applyLayout()
-            window?.center()
-            placed = true
+        placeIfNeeded()
+        if let presentation {
+            // The window stays hidden while it presents, and is shown again, in its place, when
+            // the presentation ends: what comes to the front until then is the presentation.
+            presentation.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
         }
         window?.makeKeyAndOrderFront(nil)
         if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }
@@ -196,6 +256,10 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         if presentation != nil { exitPresentation(reshow: false) }
+        // Where the window is left. What follows is not kept: the rail changes once more as the
+        // control stops. A window that is shown again is placed again.
+        savePlacement()
+        placed = false
         chrome.styleOpen = false
         session.control?.stop()
         session.translator.stop()
@@ -361,11 +425,16 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         let availableHeight = visible.height * 0.92
         let availableWidth = visible.width * 0.92 - Self.railGap - MirrorToolRail.width
         let fit = min(availableHeight / max(1, unit.height), availableWidth / max(1, unit.width))
-        return max(0.25, min(maxZoom, fit))
+        return max(Self.zoomRange.lowerBound, min(maxZoom, fit))
+    }
+
+    private static func clamped(_ zoom: CGFloat) -> CGFloat {
+        max(zoomRange.lowerBound, min(zoomRange.upperBound, zoom))
     }
 
     func setZoom(_ value: CGFloat) {
-        zoom = max(0.25, min(3, value))
+        zoom = Self.clamped(value)
+        userChangedPlacement()
         applyLayout()
     }
 
@@ -400,37 +469,138 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         setZoom(deviceMM * pointsPerMM / max(1, min(points.width, points.height)))
     }
 
-    private func handleResizeDrag(_ phase: NSEvent.Phase, _ delta: CGSize) {
+    /// A drag of the device's outline, at an edge or a corner (`ResizeZone`). `delta` is the way
+    /// the mouse went since the drag began, y down. The device keeps its shape, and the corner
+    /// opposite the dragged one stays where it is on the screen.
+    func resizeDrag(_ phase: NSEvent.Phase, _ zone: ResizeZone, _ delta: CGSize) {
+        guard presentation == nil, let window else { return }
         if phase == .began {
-            resizeStartZoom = zoom
+            guard let body = frameView.layoutModel?.bodyRect else { return }
+            let anchor = zone.anchor, device = frameView.frame
+            resizeStart = (zoom, CGPoint(x: window.frame.minX + device.minX + body.minX + anchor.x * body.width,
+                                         y: window.frame.maxY - device.minY - body.minY - anchor.y * body.height))
             return
         }
-        let unit = layout(for: 1).totalSize
-        let byHeight = (unit.height * resizeStartZoom + delta.height) / max(1, unit.height)
-        let byWidth = (unit.width * resizeStartZoom + delta.width) / max(1, unit.width)
-        setZoom(max(byHeight, byWidth))
+        guard let start = resizeStart else { return }
+        if phase == .ended { resizeStart = nil }
+        let next = Self.clamped(zone.zoom(from: start.zoom, delta: delta, unit: layout(for: 1).bodyRect.size))
+        // a click on the outline, or a drag past the smallest or the largest size: nothing changes,
+        // and the window is not one the user resized
+        guard next != zoom else { return }
+        zoom = next
+        userChangedPlacement()
+        applyLayout(holding: .deviceCorner(zone.anchor, at: start.corner))
     }
 
+    func windowWillStartLiveResize(_ notification: Notification) {
+        let size = window?.frame.size ?? .zero
+        liveResize = (size, max(0, size.height - layout(for: zoom).totalSize.height), false, false)
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        liveResize = nil
+    }
+
+    /// The system resizes the window: a drag of an edge of the window itself, a window manager,
+    /// a tile. The device keeps its shape, so the window follows the side that was changed. With
+    /// both changed, a drag follows the one that makes the device larger, as a drag of the
+    /// device's own corner does, and a size given all at once gets the largest device that fits.
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        // native resizing: keep the device's aspect ratio
-        let unit = layout(for: 1).totalSize
-        let proposed = (frameSize.width - Self.railGap - MirrorToolRail.width) / max(1, unit.width)
-        zoom = max(0.25, min(3, proposed))
+        guard presentation == nil, !settingFrame else { return frameSize }
+        let current = sender.frame.size
+        var width = abs(frameSize.width - current.width) > 0.5
+        var height = abs(frameSize.height - current.height) > 0.5
+        var fit = zooms(for: frameSize)
+        if let live = liveResize {
+            // The side that is not dragged comes back as it was when the drag began, or as it is
+            // now: neither says it was dragged. A side that was dragged stays one, also when the
+            // mouse is back where it began.
+            width = live.width || (width && abs(frameSize.width - live.start.width) > 0.5)
+            height = live.height || (height && abs(frameSize.height - live.start.height) > 0.5)
+            liveResize = (live.start, live.slack, width, height)
+            // A window as high as its rail is higher than a low device. The dragged edge moves
+            // the device's edge by as much as the mouse went, from where the device is, instead
+            // of making the device as high as the window at the first step.
+            fit.byHeight = (frameSize.height - live.slack) / max(1, layout(for: 1).totalSize.height)
+        }
+        guard width || height else { return current }
+        let proposed: CGFloat
+        switch (width, height) {
+        case (true, false):
+            proposed = fit.byWidth
+        case (false, true):
+            // a height the rail alone gives the window says only what the device has to fit in
+            proposed = liveResize == nil && frameSize.height <= railSize.height ? min(fit.byHeight, zoom) : fit.byHeight
+        default:
+            proposed = liveResize != nil ? max(fit.byWidth, fit.byHeight) : min(fit.byWidth, fit.byHeight)
+        }
+        let next = Self.clamped(proposed)
+        guard next != zoom else { return contentSize(for: layout(for: zoom)) }
+        zoom = next
+        userChangedPlacement()
         return contentSize(for: layout(for: zoom))
     }
 
-    func windowDidResize(_ notification: Notification) {
-        container.needsLayout = true
+    /// The zoom at which the window is as wide as `size`, and the one at which it is as high
+    private func zooms(for size: CGSize) -> (byWidth: CGFloat, byHeight: CGFloat) {
+        let unit = layout(for: 1).totalSize
+        return ((size.width - Self.railGap - MirrorToolRail.width) / max(1, unit.width),
+                size.height / max(1, unit.height))
     }
 
-    private func applyLayout() {
+    func windowDidResize(_ notification: Notification) {
+        if !settingFrame, presentation == nil, let window, window.frame.size != matchedSize {
+            // Resized by the system. Either it asked `windowWillResize` for the size, or it gave
+            // the window one without asking (a window manager, a display that went away): then
+            // the device is the largest that fits in it. Only a size the window did not have
+            // says so: what a window of this zoom looks like may just have changed (a setting,
+            // a higher rail), with the window still to follow.
+            let size = window.frame.size, asked = contentSize(for: layout(for: zoom))
+            matchedSize = size
+            if abs(size.width - asked.width) > 1 || abs(size.height - asked.height) > 1 {
+                let fit = zooms(for: size)
+                zoom = Self.clamped(min(fit.byWidth, fit.byHeight))
+            }
+            showZoom(in: layout(for: zoom))
+        }
+        container.needsLayout = true
+        frameChangedFromOutside()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        frameChangedFromOutside()
+    }
+
+    /// What stays where it is when the window gets another size
+    private enum Hold {
+        /// the window's top left corner
+        case windowCorner
+        /// the window's top left corner, put at this point of the screen
+        case windowCornerAt(CGPoint)
+        /// a corner of the device (a unit point, y down), at this point of the screen
+        case deviceCorner(CGPoint, at: CGPoint)
+    }
+
+    /// where the device lies in a window of this height: centered, like the rail beside it
+    private static func deviceTop(in height: CGFloat, deviceHeight: CGFloat) -> CGFloat {
+        ((height - deviceHeight) / 2).rounded()
+    }
+
+    /// The device as it is drawn at the current zoom, and which way it can still be resized
+    private func showZoom(in model: FrameLayout) {
+        frameView.layoutModel = model
+        frameView.resizeDirections = zoom <= Self.zoomRange.lowerBound ? .outward
+            : zoom >= Self.zoomRange.upperBound ? .inward : .all
+    }
+
+    private func applyLayout(holding hold: Hold = .windowCorner) {
         if presentation != nil {
             layoutPresentation()
             return
         }
         guard let window else { return }
         let model = layout(for: zoom)
-        frameView.layoutModel = model
+        showZoom(in: model)
         // The rail may just have changed, with a setting or the session. Its hosting view takes
         // that on when it is laid out; until then its fitting size is the one from before, also
         // in this layout, which may be the answer to that very change. The view is marked here:
@@ -438,20 +608,220 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         railView.needsLayout = true
         railView.layoutSubtreeIfNeeded()
         let size = contentSize(for: model)
-        // top-left corner stays put
-        let frame = NSRect(x: window.frame.minX, y: window.frame.maxY - size.height,
-                           width: size.width, height: size.height)
-        window.setFrame(frame, display: true, animate: false)
+        var topLeft = CGPoint(x: window.frame.minX, y: window.frame.maxY)
+        switch hold {
+        case .windowCorner:
+            break
+        case let .windowCornerAt(point):
+            topLeft = point
+        case let .deviceCorner(corner, at: point):
+            let body = model.bodyRect
+            let deviceTop = Self.deviceTop(in: size.height, deviceHeight: model.totalSize.height)
+            topLeft = CGPoint(x: (point.x - body.minX - corner.x * body.width).rounded(),
+                              y: (point.y + deviceTop + body.minY + corner.y * body.height).rounded())
+        }
+        let frame = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
+        setFrame { window.setFrame(frame, display: true, animate: false) }
         container.needsLayout = true
         container.layoutSubtreeIfNeeded()
         window.invalidateShadow()
+        schedulePlacementSave()
+    }
+
+    /// Gives the window a frame that is the app's own doing, not the user's
+    private func setFrame(_ change: () -> Void) {
+        settingFrame = true
+        change()
+        settingFrame = false
+        appliedFrame = window?.frame
+        matchedSize = window?.frame.size
+    }
+
+    // MARK: Place
+
+    /// The first time the window is shown, and when another device takes over the wireless
+    /// window: where that device's window was left
+    func placeIfNeeded() {
+        let key = session.placementKey
+        if !placed {
+            // before the first frame the device has the shape of a placeholder
+            place(settling: session.state != .live)
+            placed = true
+        } else if key != placementKey {
+            // What was changed until now belongs to the device before this one, whose shape the
+            // window still has.
+            savePlacement()
+            if settings.windowPlacement(for: key) != nil {
+                place(settling: session.state != .live)
+            } else {
+                // Without a place of its own the new device stays where the window is, and
+                // nothing is kept for it until the user changes the window again. Only a window
+                // that was still to be fitted to its device, for want of a place, is fitted to
+                // this one instead.
+                remembersPlacement = false
+                if keptPlacement != nil { placePending = false }
+            }
+        }
+        placementKey = key
+    }
+
+    /// where the window of the device it was placed for was left, if that is kept
+    private var keptPlacement: WindowPlacement? {
+        placementKey.flatMap { settings.windowPlacement(for: $0) }
+    }
+
+    /// the displays there are now, the main one first
+    private static func displays() -> [WindowPlacement.Display] {
+        NSScreen.screens.map { WindowPlacement.Display(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+    }
+
+    /// whether any of the window lies on a display
+    private var isOnADisplay: Bool {
+        guard let window else { return true }
+        return WindowPlacement.display(under: window.frame, of: Self.displays()) != nil
+    }
+
+    /// Brings a window that lies on no display any more onto one, at the size it has. Hidden
+    /// while it presented, it was not moved when its display went away. Where the app puts it
+    /// is not what is kept for the device (see `remembersPlacement`).
+    private func bringIntoView() {
+        guard let window else { return }
+        let lost = WindowPlacement(zoom: zoom, topLeft: CGPoint(x: window.frame.minX, y: window.frame.maxY),
+                                   size: contentSize(for: layout(for: zoom)), display: .zero)
+        let spot = lost.resolved(on: Self.displays(), overhang: 0, minZoom: Self.zoomRange.lowerBound) {
+            contentSize(for: layout(for: $0))
+        }
+        zoom = spot.zoom
+        remembersPlacement = false
+        applyLayout(holding: .windowCornerAt(spot.topLeft))
+    }
+
+    /// Puts the window where the device's window was left, or else fits it to the display and
+    /// centers it. `settling`: the device's shape is not known yet, see `placePending`. While
+    /// the window presents, this only notes that its place is still to be taken.
+    private func place(settling: Bool) {
+        guard let window else { return }
+        guard presentation == nil else {
+            // hidden while it presents, the window is put there when the presentation ends
+            placePending = true
+            return
+        }
+        placePending = settling
+        guard let saved = settings.windowPlacement(for: session.placementKey) else {
+            remembersPlacement = false
+            zoom = fittingZoom(maxZoom: 1)
+            applyLayout()
+            setFrame { window.center() }
+            return
+        }
+        // the device in use most recently stays first in the list
+        settings.rememberWindowPlacement(saved, for: session.placementKey)
+        let spot = saved.resolved(on: Self.displays(), overhang: Self.railGap + MirrorToolRail.width,
+                                  minZoom: Self.zoomRange.lowerBound) { contentSize(for: layout(for: $0)) }
+        zoom = spot.zoom
+        // brought into view or made smaller, it is not where the user left it
+        remembersPlacement = spot.zoom == saved.zoom && spot.topLeft == saved.topLeft
+        applyLayout(holding: .windowCornerAt(spot.topLeft))
+    }
+
+    /// The device's picture has another shape: its first frame came, or the device was turned
+    private func frameSizeChanged() {
+        if !settle() { applyLayout() }
+    }
+
+    /// Puts the window in its place once the device's shape is known, if it was waiting for
+    /// that: with the device's first frame, not with a frame size that is still the one of the
+    /// device before it and reaches the window late. Not while it presents: then it is put
+    /// there when the presentation ends.
+    @discardableResult
+    private func settle() -> Bool {
+        guard placePending, placed, presentation == nil, session.state == .live else { return false }
+        place(settling: false)
+        return true
+    }
+
+    /// The user gave the window another size or another place: that is what it keeps
+    private func userChangedPlacement() {
+        remembersPlacement = true
+        movedFromOutside = false
+        // While it presents, a size command shows nothing of the window: the place where the
+        // device's window was left, still to be taken when the presentation ends, is not given
+        // up for it. A window that was only to be fitted to its device has no such place.
+        if presentation == nil || keptPlacement == nil { placePending = false }
+    }
+
+    /// The window has another frame than the app gave it: the user moved it, or the system did
+    private func frameChangedFromOutside() {
+        guard !settingFrame, placed, let window, window.frame != appliedFrame else { return }
+        appliedFrame = window.frame
+        // The system moves the windows of a display that went away, and nobody else moves a
+        // window that is hidden while it presents: not where the user left it.
+        let now = ProcessInfo.processInfo.systemUptime
+        if presentation != nil || displaysChanged.map({ now - $0 < displayChangeSpan }) == true {
+            remembersPlacement = false
+            return
+        }
+        // a move may come in more than one step: what counts is the wait before the first
+        let pending = movedFromOutside ? pendingBeforeMove : placePending
+        userChangedPlacement()
+        movedFromOutside = true
+        pendingBeforeMove = pending
+        schedulePlacementSave()
+    }
+
+    /// A display was added or removed, or has another size. The window may have been moved for
+    /// that just before the app hears of it: that move is not the user's either.
+    private func displaysDidChange() {
+        let displays = displayFrames()
+        guard displays != knownDisplays else { return }
+        knownDisplays = displays
+        displaysChanged = ProcessInfo.processInfo.systemUptime
+        guard movedFromOutside else { return }
+        movedFromOutside = false
+        remembersPlacement = false
+        // nor did that move settle where the window goes once its device's shape is known,
+        // which it may be by now
+        placePending = pendingBeforeMove
+        placementSave?.cancel()
+        placementSave = nil
+        settle()
+    }
+
+    /// A drag changes the frame many times a second: what is kept is where it comes to rest
+    private func schedulePlacementSave() {
+        placementSave?.cancel()
+        guard keepsPlacement else { return }
+        let save = DispatchWorkItem { [weak self] in self?.savePlacement() }
+        placementSave = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: save)
+    }
+
+    /// Whether the window's frame is one to keep. Not while it is not in its place yet: until
+    /// then it has the shape of a placeholder or of the device before it, or still the whole
+    /// frame of that device, and keeping that would lose what was left for this one.
+    private var keepsPlacement: Bool { placed && remembersPlacement && !placePending }
+
+    /// Keeps the window's size and place for the next time this device is mirrored
+    func savePlacement() {
+        placementSave?.cancel()
+        placementSave = nil
+        movedFromOutside = false
+        guard keepsPlacement, let window, let key = placementKey else { return }
+        let frame = window.frame
+        // The display most of the window lies on. A window that lies on none is kept as that,
+        // and brought into view the next time.
+        let display = WindowPlacement.display(under: frame, of: Self.displays())?.frame ?? .zero
+        settings.rememberWindowPlacement(
+            WindowPlacement(zoom: zoom, topLeft: CGPoint(x: frame.minX, y: frame.maxY), size: frame.size,
+                            display: display),
+            for: key)
     }
 
     private func layoutSubviews() {
         guard presentation == nil else { return }
         let bounds = container.bounds
         let device = frameView.layoutModel?.totalSize ?? .zero
-        frameView.frame = CGRect(x: 0, y: ((bounds.height - device.height) / 2).rounded(),
+        frameView.frame = CGRect(x: 0, y: Self.deviceTop(in: bounds.height, deviceHeight: device.height),
                                  width: device.width, height: device.height)
         let rail = railSize
         railView.frame = CGRect(x: device.width + Self.railGap, y: ((bounds.height - rail.height) / 2).rounded(),
@@ -476,6 +846,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         let presentation = PresentationWindow(screen: screen)
         presentation.onExit = { [weak self] in self?.exitPresentation(reshow: true) }
         self.presentation = presentation
+        frameView.allowsResize = false
         frameView.removeFromSuperview()
         presentation.embed(frameView)
         presentation.content.frame = CGRect(origin: .zero, size: screen.frame.size)
@@ -492,12 +863,21 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
     private func exitPresentation(reshow: Bool) {
         guard let presentation else { return }
         self.presentation = nil
+        frameView.allowsResize = true
         frameView.layer?.shadowOpacity = 0
         frameView.removeFromSuperview()
         container.addSubview(frameView, positioned: .below, relativeTo: hudView)
         presentation.orderOut(nil)
         NSApp.presentationOptions = []
-        applyLayout()
+        if placed, placePending {
+            // The window's place is still to be taken: it could not be while it presented, or
+            // the device's first frame is still to come. With that frame it is taken once more.
+            place(settling: session.state != .live)
+        } else if placed, !isOnADisplay {
+            bringIntoView()
+        } else {
+            applyLayout()
+        }
         if reshow {
             window?.makeKeyAndOrderFront(nil)
             if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }

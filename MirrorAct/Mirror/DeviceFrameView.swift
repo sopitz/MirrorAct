@@ -7,8 +7,17 @@ final class DeviceFrameView: NSView, NSDraggingSource {
     private let cutoutView = CutoutView(frame: .zero)
     let placeholder = NSTextField(labelWithString: "")
 
-    /// Dragging the bottom-right corner resizes
-    var onResizeDrag: ((_ phase: NSEvent.Phase, _ delta: CGSize) -> Void)?
+    /// Dragging the device's outline resizes the window, at every edge and corner (`ResizeRing`).
+    /// `delta` is the way the mouse went since the drag began, y down.
+    var onResizeDrag: ((_ phase: NSEvent.Phase, _ zone: ResizeZone, _ delta: CGSize) -> Void)?
+    /// off while the device is not in a window of its own shape (the presentation)
+    var allowsResize = true
+    /// which way the window can still go, for the cursors: both, or one at its smallest or largest
+    var resizeDirections: NSCursor.FrameResizeDirection.Set = .all
+    /// where the mouse is on the screen (y up) while the outline is dragged
+    var mouseLocation: () -> CGPoint = { NSEvent.mouseLocation }
+    /// how far the mouse goes while a button is only clicked: no drag of the outline yet
+    static let clickSlack: CGFloat = 2
     var onMagnify: ((CGFloat) -> Void)?
     /// ⌥-drag: drag out a screenshot as a file
     var onDragOut: ((NSEvent) -> Void)?
@@ -36,7 +45,6 @@ final class DeviceFrameView: NSView, NSDraggingSource {
             needsLayout = true
             needsDisplay = true
             cutoutView.layoutModel = layoutModel
-            window?.invalidateCursorRects(for: self)
         }
     }
 
@@ -51,6 +59,13 @@ final class DeviceFrameView: NSView, NSDraggingSource {
         placeholder.maximumNumberOfLines = 3
         placeholder.lineBreakMode = .byWordWrapping
         addSubview(placeholder)
+        // The strip that resizes follows the rounded corners, which cursor rectangles cannot:
+        // the cursor is set as the mouse moves. Like the edges of a window, also while the app
+        // is in the background.
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways,
+                                                 .inVisibleRect],
+                                       owner: self, userInfo: nil))
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -59,10 +74,21 @@ final class DeviceFrameView: NSView, NSDraggingSource {
     override var mouseDownCanMoveWindow: Bool { false }
     override var acceptsFirstResponder: Bool { onKey != nil }
 
-    /// a click on the inactive window also reaches the device right away
+    /// a click on the inactive window also reaches the device right away, and one on the
+    /// outline resizes right away, as on the edge of a window
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        guard let event, onTouch != nil else { return false }
-        return isOnScreen(convert(event.locationInWindow, from: nil))
+        guard let event else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        if resizeZone(at: point) != nil { return true }
+        return onTouch != nil && isOnScreen(point)
+    }
+
+    /// Without a frame the strip that resizes lies on the video. A click there belongs to this
+    /// view, which is then also the one asked whether the click counts on an inactive window.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard let hit, hit !== self, let superview else { return hit }
+        return resizeZone(at: convert(point, from: superview)) != nil ? self : hit
     }
 
     override func layout() {
@@ -90,21 +116,101 @@ final class DeviceFrameView: NSView, NSDraggingSource {
         model.drawChassis(in: ctx, color: bezelColor)
     }
 
-    // MARK: Mouse
+    // MARK: Resizing
 
-    private var resizeRect: CGRect {
-        guard let model = layoutModel else { return .zero }
-        let size: CGFloat = 36
-        return CGRect(x: model.bodyRect.maxX - size, y: model.bodyRect.maxY - size, width: size, height: size)
+    /// The part of the device's outline at `point` that resizes the window; nil elsewhere
+    func resizeZone(at point: CGPoint) -> ResizeZone? {
+        guard allowsResize, onResizeDrag != nil, let model = layoutModel else { return nil }
+        return ResizeRing(layout: model, controlling: onTouch != nil).zone(at: point)
     }
 
-    override func resetCursorRects() {
-        if #available(macOS 15.0, *) {
-            addCursorRect(resizeRect, cursor: .frameResize(position: .bottomRight, directions: .all))
-        } else {
-            addCursorRect(resizeRect, cursor: .crosshair)
+    /// The part of the outline a press at `point` drags. None with ⌘ held: a ⌘-drag moves the
+    /// window from anywhere on the device.
+    func resizeZone(for event: NSEvent, at point: CGPoint) -> ResizeZone? {
+        event.modifierFlags.contains(.command) ? nil : resizeZone(at: point)
+    }
+
+    private func cursor(for zone: ResizeZone) -> NSCursor {
+        let position: NSCursor.FrameResizePosition
+        switch zone {
+        case .topLeft: position = .topLeft
+        case .top: position = .top
+        case .topRight: position = .topRight
+        case .left: position = .left
+        case .right: position = .right
+        case .bottomLeft: position = .bottomLeft
+        case .bottom: position = .bottom
+        case .bottomRight: position = .bottomRight
+        }
+        return .frameResize(position: position, directions: resizeDirections)
+    }
+
+    /// set while the cursor is one of this view's
+    private var showsResizeCursor = false
+
+    private func updateCursor(at point: CGPoint) {
+        if let zone = resizeZone(at: point) {
+            cursor(for: zone).set()
+            showsResizeCursor = true
+        } else if showsResizeCursor {
+            NSCursor.arrow.set()
+            showsResizeCursor = false
         }
     }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        updateCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        updateCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if resizeZone(at: point) != nil || showsResizeCursor {
+            updateCursor(at: point)
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
+
+    /// Follows the mouse until it is released; where the outline goes is up to `onResizeDrag`
+    private func trackResize(of zone: ResizeZone) {
+        guard let onResizeDrag, let window else { return }
+        // The global place of the mouse: the window moves under it while an edge at the top or
+        // on the left is dragged, so a place within the window would follow the window.
+        let start = mouseLocation()
+        // AppKit would set the arrow again each time the window changes under the mouse
+        window.disableCursorRects()
+        defer { window.enableCursorRects() }
+        cursor(for: zone).set()
+        showsResizeCursor = true
+        onResizeDrag(.began, zone, .zero)
+        // A click is no drag, also when the hand moves the mouse a point while it presses: the
+        // window would count as resized by the user from then on.
+        var dragging = false
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let now = mouseLocation()
+            // the screen's y runs up
+            var delta = CGSize(width: now.x - start.x, height: start.y - now.y)
+            dragging = dragging || hypot(delta.width, delta.height) > Self.clickSlack
+            if !dragging { delta = .zero }
+            if next.type == .leftMouseUp {
+                onResizeDrag(.ended, zone, delta)
+                break
+            }
+            onResizeDrag(.changed, zone, delta)
+            cursor(for: zone).set()
+        }
+        updateCursor(at: convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    // MARK: Mouse
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -112,7 +218,11 @@ final class DeviceFrameView: NSView, NSDraggingSource {
             onDragOut(event)
             return
         }
-        if let onTouch, !resizeRect.contains(point), !event.modifierFlags.contains(.command), isOnScreen(point) {
+        if let zone = resizeZone(for: event, at: point) {
+            trackResize(of: zone)
+            return
+        }
+        if let onTouch, !event.modifierFlags.contains(.command), isOnScreen(point) {
             // touch: track until release (⌘-drag moves the window)
             window?.makeFirstResponder(self)
             onTouch(.began, point)
@@ -126,21 +236,7 @@ final class DeviceFrameView: NSView, NSDraggingSource {
             }
             return
         }
-        guard resizeRect.contains(point), let onResizeDrag else {
-            window?.performDrag(with: event)
-            return
-        }
-        let start = NSEvent.mouseLocation
-        onResizeDrag(.began, .zero)
-        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let now = NSEvent.mouseLocation
-            let delta = CGSize(width: now.x - start.x, height: start.y - now.y)
-            if next.type == .leftMouseUp {
-                onResizeDrag(.ended, delta)
-                break
-            }
-            onResizeDrag(.changed, delta)
-        }
+        window?.performDrag(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

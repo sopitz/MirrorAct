@@ -2,6 +2,14 @@
 import CoreGraphics
 import Foundation
 
+/// The four corner radii of a rounded rectangle, y down as in `FrameLayout`
+struct CornerRadii: Equatable {
+    var topLeft: CGFloat
+    var topRight: CGFloat
+    var bottomRight: CGFloat
+    var bottomLeft: CGFloat
+}
+
 /// Geometry of the chassis around a screen of a given size.
 /// Coordinates: origin top left, y down (like a flipped NSView).
 /// In landscape, the top of the device (Notch) is on the left.
@@ -18,6 +26,8 @@ struct FrameLayout {
     let bodyPath: CGPath
     let bezelPath: CGPath
     let screenPath: CGPath
+    /// corner radii of `bodyPath`, the device's outline, as it lies (also in landscape)
+    let bodyRadii: CornerRadii
     /// corner radius of the screen if all four corners are equal; nil if they differ (see `screenPath`)
     let uniformScreenRadius: CGFloat?
     let buttons: [CGRect]
@@ -53,8 +63,10 @@ struct FrameLayout {
             bodyRect = rect
             bezelRect = rect
             screenRect = rect
-            let path = oriented(Self.roundedRect(CGRect(x: 0, y: 0, width: W, height: H), radius: screenRadius,
-                                                 left: screenRadiusLeft), portraitWidth: W)
+            let portrait = CGRect(x: 0, y: 0, width: W, height: H)
+            let path = oriented(Self.roundedRect(portrait, radius: screenRadius, left: screenRadiusLeft),
+                                portraitWidth: W)
+            bodyRadii = Self.radii(of: portrait, radius: screenRadius, left: screenRadiusLeft, landscape: isLandscape)
             bodyPath = path
             bezelPath = path
             screenPath = path
@@ -172,6 +184,7 @@ struct FrameLayout {
         let bezel = body.insetBy(dx: rim, dy: rim)
         bodyPath = oriented(Self.roundedRect(body, radius: bodyRadius, left: bodyRadiusLeft),
                             portraitWidth: portraitTotal.width)
+        bodyRadii = Self.radii(of: body, radius: bodyRadius, left: bodyRadiusLeft, landscape: isLandscape)
         bezelPath = oriented(Self.roundedRect(bezel, radius: max(0, bodyRadius - rim), left: max(0, bodyRadiusLeft - rim)),
                              portraitWidth: portraitTotal.width)
         screenPath = oriented(Self.roundedRect(screen, radius: screenRadius, left: screenRadiusLeft),
@@ -216,6 +229,15 @@ struct FrameLayout {
         path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: l)
         path.closeSubpath()
         return path
+    }
+
+    /// The corner radii `roundedRect` gives a portrait `rect`, where they end up when the device
+    /// lies in landscape: the top is turned to the left, so the left corners are at the bottom
+    private static func radii(of rect: CGRect, radius: CGFloat, left: CGFloat, landscape: Bool) -> CornerRadii {
+        let limit = min(rect.width, rect.height) / 2
+        let r = min(radius, limit), l = min(left, limit)
+        return landscape ? CornerRadii(topLeft: r, topRight: r, bottomRight: l, bottomLeft: l)
+                         : CornerRadii(topLeft: l, topRight: r, bottomRight: r, bottomLeft: l)
     }
 
     /// Notch at the top center of the screen, with inward-curved transitions
