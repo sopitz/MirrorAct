@@ -47,6 +47,7 @@ zum Verbinden.
 Das Spiegelfenster zeigt nur das Gerät im Rahmen. Fährt die Maus darüber, erscheint daneben eine
 Werkzeugleiste; ein Rechtsklick zeigt alle Funktionen.
 
+- Am Gerät ziehen verschiebt das Fenster, an seinem Umriss ziehen ändert die Grösse, an jeder Kante und Ecke. Auch Auf- und Zuziehen mit zwei Fingern auf dem Trackpad und ⌘+ / ⌘− ändern sie. Das Gerät behält seine Form, und das Fenster jedes Geräts öffnet sich wieder in der Grösse und an dem Ort, wo du es gelassen hast.
 - ⌘S macht einen Screenshot, ⌘R startet und beendet eine Aufnahme. Screenshots lassen sich direkt aus dem Fenster ziehen.
 - ⌘K öffnet das Stil-Panel: Grösse, Rahmenfarbe, Hintergrund, Abstand, Schatten, Format.
 - ⌃⌘F präsentiert das Gerät im Vollbild auf dem Hintergrund. Esc, nochmals ⌃⌘F oder «Präsentation beenden» oben links beenden es; der Knopf erscheint, sobald sich die Maus bewegt.
@@ -82,6 +83,7 @@ Die Bilder zeigen die englische Oberfläche.
 - **iPhone und iPad bedienen** (optional, für Entwickler): Maus, Trackpad und Tastatur über einen Test-Agent auf dem Gerät (WebDriverAgent), per Kabel oder kabellos; siehe [iPhone oder iPad bedienen](#iphone-oder-ipad-bedienen).
 - **Gerätrahmen** pro Modell gezeichnet: Notch, Dynamic Island, Home-Button, iPad, iPhone Duo zu- und aufgeklappt, Android mit Kameraloch (Lage und Eckenradius liest MirrorAct vom Telefon), hoch und quer. Sieben Rahmenfarben.
 - **Fenster ohne Leiste:** nur das Gerät auf dem Schreibtisch. Fährt die Maus darüber, erscheint daneben eine Werkzeugleiste: Aufnahme, Foto, Ton, Oben, Vollbild, Stil, und mit eingeschalteten experimentellen Funktionen auch Text und Übersetzen. Ein Rechtsklick zeigt alle Funktionen.
+- **Jede Grösse, jeder Ort:** Wer am Umriss des Geräts zieht, an einer Kante oder Ecke, macht das Fenster grösser oder kleiner wie jedes andere Fenster: Das Gerät behält seine Form, und die gegenüberliegende Ecke bleibt, wo sie ist. Auch Auf- und Zuziehen mit zwei Fingern auf dem Trackpad, ⌘+ und ⌘− ändern die Grösse, von einem Viertel der Gerätegrösse in Punkten bis zum Dreifachen. MirrorAct merkt sich Grösse und Ort des Fensters für jedes Gerät und öffnet es beim nächsten Mal dort; ein Fenster, das nie verschoben oder in der Grösse geändert wurde, wird an den Bildschirm angepasst und zentriert.
 - **Immer im Vordergrund** (⌘T): das Spiegelfenster schwebt über anderen Fenstern. Mit «Auch über Vollbild-Apps» (Einstellungen → Allgemein, Menü «Gerät» oder Rechtsklick) erscheint es auch auf jedem Schreibtisch und über anderen Apps im Vollbild; ein Klick darauf holt MirrorAct dann nicht mehr nach vorn.
 - **Stil-Panel:** Grösse (lebensgross, pixelgenau, punktgenau, Bildschirm füllen), Rahmen an/aus, Rahmenfarbe, Hintergrund (transparent, Verläufe, Farbe, Bild), Abstand, Schatten, Format (1:1, 16:9, 9:16, 4:3).
 - **Screenshots und Aufnahmen** mit oder ohne Rahmen und Hintergrund. Mit transparentem Hintergrund entstehen PNG bzw. HEVC mit Alpha für Keynote und Schnittprogramme, sonst H.264. Screenshots lassen sich direkt aus dem Fenster ziehen.
@@ -95,8 +97,9 @@ Die Oberfläche gibt es auf Englisch, Deutsch und vereinfachtem Chinesisch (übe
 ## Tastatur und Einstellungen
 
 ⌘R Aufnahme, ⌘S Screenshot, ⇧⌘C Screenshot kopieren, ⌘K Stil-Panel, ⌃⌘F Präsentieren,
-⌘T immer im Vordergrund, ⌘1 lebensgross, ⌘2 pixelgenau, ⌘0 punktgenau, ⌘E Editor; mit eingeschalteten
-experimentellen Funktionen auch ⌥⌘T Text kopieren und ⇧⌘T Übersetzen.
+⌘T immer im Vordergrund, ⌘1 lebensgross, ⌘2 pixelgenau, ⌘0 punktgenau, ⌘9 an Bildschirm anpassen,
+⌘+ grösser, ⌘− kleiner, ⌘E Editor; mit eingeschalteten experimentellen Funktionen auch ⌥⌘T Text
+kopieren und ⇧⌘T Übersetzen.
 
 Einstellungen unter MirrorAct → Einstellungen, das Log in `~/Library/Logs/MirrorAct.log`.
 
@@ -276,7 +279,8 @@ Sobald ein Android-Telefon gespiegelt wird, bedient das Spiegelfenster es:
 
 <p align="center"><img src="docs/android.jpg" width="800" alt="MirrorAct spiegelt ein Android-Telefon, mit Zurück, Home und Letzte Apps in der Werkzeugleiste"></p>
 
-- Klick: tippen, Ziehen: wischen (der Finger folgt der Maus live), ⌘-Ziehen verschiebt das Fenster
+- Klick: tippen, Ziehen: wischen (der Finger folgt der Maus live)
+- ⌘-Ziehen oder Ziehen am Rahmen verschiebt das Fenster, der Umriss des Rahmens ändert seine Grösse. Ohne Rahmen gehören die Kanten des Bildschirms dem Telefon, weil dort seine eigenen Gesten beginnen, und die Ecken ändern die Fenstergrösse.
 - Trackpad oder Mausrad: scrollen, Mittelklick: Home
 - Tippen geht ans Telefon, auch Umlaute und andere Zeichen; Esc ist Zurück, ⌘V fügt die Zwischenablage des Macs ein, auf dem Telefon kopierter Text landet in der Zwischenablage des Macs
 - Zurück, Home und Letzte Apps in der Werkzeugleiste, in Reihenfolge und Aussehen der Navigationsleiste des Telefons (Samsung: Letzte Apps, Home, Zurück); Mitteilungen, Lautstärke, Bildschirm ein/aus und Drehen im Kontextmenü
@@ -324,6 +328,7 @@ beim Beenden von MirrorAct wird er gestoppt. Endet eine kabellose Verbindung (au
 **Trennen** oder durch Schliessen des Fensters), stoppt der Agent sofort. Danach:
 
 - Klick: Tippen, Halten: langes Drücken, Ziehen: Wischen
+- ⌘-Ziehen oder Ziehen am Rahmen verschiebt das Fenster, der Umriss des Rahmens ändert seine Grösse. Ohne Rahmen gehören die Kanten des Bildschirms dem Gerät, weil dort seine eigenen Gesten beginnen, und die Ecken ändern die Fenstergrösse.
 - Trackpad oder Mausrad: Scrollen (den Schwung ergänzt iOS selbst)
 - Tippen geht in das aktive Textfeld, ⌘V tippt den Text aus der Zwischenablage des Macs
 - Home, App-Umschalter, Mitteilungszentrale, Lautstärke und Sperren in der Werkzeugleiste und im Kontextmenü

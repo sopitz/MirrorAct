@@ -47,6 +47,7 @@ for connecting a device.
 The mirror window shows only the device in its frame. Move the mouse over it and a tool rail
 appears next to it; right-click shows every function.
 
+- Drag the device to move the window, and drag its outline to resize it, at any edge or corner. A pinch on the trackpad and ⌘+ / ⌘− resize it too. The device keeps its shape, and each device's window opens again at the size and in the place where you left it.
 - ⌘S takes a screenshot, ⌘R starts and stops a recording. Drag screenshots straight out of the window.
 - ⌘K opens the style panel: size, frame color, background, padding, shadow, aspect ratio.
 - ⌃⌘F presents the device full screen on your background. Esc, ⌃⌘F again or "Exit Presentation" at the top left end it; the button shows up when you move the mouse.
@@ -80,6 +81,7 @@ appears next to it; right-click shows every function.
 - **iPhone and iPad control** (optional, for developers): mouse, trackpad and keyboard through a test agent on the device (WebDriverAgent), by cable or wirelessly; see [Controlling an iPhone or iPad](#controlling-an-iphone-or-ipad).
 - **Device frames** drawn for each model: notch, Dynamic Island, home button, iPad, iPhone Duo closed and open, Android with punch-hole camera (position and corner radius read from the phone), portrait and landscape. Seven frame colors.
 - **Window without chrome:** only the device on your desktop. A tool rail appears next to it on hover: Record, Photo, Sound, On Top, Full Screen, Style, and with experimental features on also Text and Translate. Right-click shows every function.
+- **Any size, any place:** drag the device's outline, at any edge or corner, and the window gets larger or smaller like any other window: the device keeps its shape, and the corner opposite stays where it is. A pinch on the trackpad, ⌘+ and ⌘− resize it too, from a quarter of the device's size in points to three times that. MirrorAct remembers the size and the place of each device's window and opens it there the next time; a window you never moved or resized is fitted to the display and centered.
 - **Keep on top** (⌘T): the mirror window floats above other windows. With "Also above full-screen apps" (Settings → General, the Device menu or right-click) it also shows on every desktop and above other apps in full screen; clicking it then no longer brings MirrorAct to the front.
 - **Style panel:** size (life-size, pixel-perfect, point-perfect, fit), frame on/off, frame color, background (transparent, gradients, color, image), padding, shadow, aspect ratio (1:1, 16:9, 9:16, 4:3).
 - **Screenshots and recordings** with or without frame and background. Transparent backgrounds produce PNG or HEVC with alpha for Keynote and video editors, otherwise H.264. Drag screenshots straight out of the window.
@@ -93,8 +95,8 @@ The user interface is available in English, German, and Simplified Chinese (tran
 ## Keyboard and settings
 
 ⌘R record, ⌘S screenshot, ⇧⌘C copy screenshot, ⌘K style panel, ⌃⌘F present, ⌘T keep on top,
-⌘1 life-size, ⌘2 pixel-perfect, ⌘0 point-perfect, ⌘E editor; with experimental features on also
-⌥⌘T copy text and ⇧⌘T translate.
+⌘1 life-size, ⌘2 pixel-perfect, ⌘0 point-perfect, ⌘9 fit to screen, ⌘+ larger, ⌘− smaller,
+⌘E editor; with experimental features on also ⌥⌘T copy text and ⇧⌘T translate.
 
 Settings live under MirrorAct → Settings, the log in `~/Library/Logs/MirrorAct.log`.
 
@@ -252,7 +254,8 @@ As soon as an Android phone is mirrored, the mirror window controls it:
 
 <p align="center"><img src="docs/android.jpg" width="800" alt="MirrorAct mirroring an Android phone, with Back, Home and Recent Apps in the tool rail"></p>
 
-- click: tap, drag: swipe (the finger follows the mouse live), ⌘-drag moves the window
+- click: tap, drag: swipe (the finger follows the mouse live)
+- ⌘-drag or a drag on the frame moves the window, and the outline of the frame resizes it. With the frame hidden, the edges of the screen belong to the phone, where its own gestures begin, and the corners resize the window.
 - trackpad or mouse wheel: scroll, middle click: Home
 - typing goes to the phone, including umlauts and other characters; Esc is Back, ⌘V pastes the Mac clipboard, text copied on the phone lands in the Mac clipboard
 - Back, Home and Recent Apps are in the tool rail, in the order and look of the phone's navigation bar (Samsung: Recent Apps, Home, Back); notifications, volume, screen on/off and rotation in the context menu
@@ -297,6 +300,7 @@ When a wireless connection ends (on the device, with **Disconnect** or by closin
 agent stops right away. Then:
 
 - click: tap, hold: long press, drag: swipe
+- ⌘-drag or a drag on the frame moves the window, and the outline of the frame resizes it. With the frame hidden, the edges of the screen belong to the device, where its own gestures begin, and the corners resize the window.
 - trackpad or mouse wheel: scroll (iOS adds the momentum itself)
 - typing goes to the active text field, ⌘V types the text from the Mac clipboard
 - Home, App Switcher, Notification Center, volume and lock are in the tool rail and the context menu
