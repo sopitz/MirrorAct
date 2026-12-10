@@ -191,8 +191,9 @@ final class MirrorWindowResizeTests: XCTestCase {
         XCTAssertTrue(window.contentView?.hitTest(inWindow) === view, "the press belongs to the frame view")
         // anywhere else the press would move the window, which waits for the real mouse
         _ = try XCTUnwrap(view.resizeZone(at: point), "\(point) is not on the outline")
-        let start = CGPoint(x: 1000, y: 500)
-        var places = [start] + steps.map { CGPoint(x: start.x + $0.width, y: start.y + $0.height) }
+        // the way counts from where the press was on the screen
+        let start = window.convertPoint(toScreen: inWindow)
+        var places = steps.isEmpty ? [start] : steps.map { CGPoint(x: start.x + $0.width, y: start.y + $0.height) }
         // the release is where the last step ended
         view.mouseLocation = { places.count > 1 ? places.removeFirst() : places[0] }
         defer { view.mouseLocation = { NSEvent.mouseLocation } }
@@ -238,6 +239,30 @@ final class MirrorWindowResizeTests: XCTestCase {
         XCTAssertEqual(smaller.maxX, higher.maxX, accuracy: 1)
         XCTAssertEqual(smaller.maxY, higher.maxY, accuracy: 1)
         XCTAssertEqual(smaller.width / smaller.height, start.width / start.height, accuracy: 0.01)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// The first click on an inactive window reaches the view late, and the mouse has gone on by
+    /// then. The edge still goes as far as the mouse went since the button was pressed.
+    func testADragCountsFromWhereTheButtonWentDown() throws {
+        let (controller, window) = try makeIPadWindow()
+        defer { controller.close() }
+        window.setFrameTopLeftPoint(CGPoint(x: 400, y: 900))
+        let view = try frameView(in: window)
+        let model = try XCTUnwrap(view.layoutModel).bodyRect
+        let start = try body(in: window)
+        let press = view.convert(CGPoint(x: model.maxX - 2, y: model.midY), to: nil)
+        let pressed = window.convertPoint(toScreen: press)
+        // the mouse is 50 further already when the press is handled, and stays there
+        view.mouseLocation = { CGPoint(x: pressed.x + 50, y: pressed.y) }
+        defer { view.mouseLocation = { NSEvent.mouseLocation } }
+        NSApp.postEvent(try mouseEvent(.leftMouseDragged, at: press, in: window), atStart: false)
+        NSApp.postEvent(try mouseEvent(.leftMouseUp, at: press, in: window), atStart: false)
+        view.mouseDown(with: try mouseEvent(.leftMouseDown, at: press, in: window))
+        let wider = try body(in: window)
+        XCTAssertEqual(wider.width, start.width + 50, accuracy: 1.5)
+        XCTAssertEqual(wider.minX, start.minX, accuracy: 1)
+        XCTAssertEqual(wider.maxY, start.maxY, accuracy: 1)
         XCTAssertFalse(window.isVisible)
     }
 
@@ -293,6 +318,133 @@ final class MirrorWindowResizeTests: XCTestCase {
         XCTAssertEqual(steps, [.zero, .zero, CGSize(width: 30, height: 0), CGSize(width: 1, height: 0),
                                CGSize(width: 1, height: 0)])
         XCTAssertEqual(try body(in: window).width, start.width + 1, accuracy: 1.5)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// what a cursor looks like: two cursors made for the same purpose are not the same object
+    private func looks(_ cursor: NSCursor) -> String { "\(cursor.image.size) \(cursor.hotSpot)" }
+
+    /// the mouse entering or leaving the device, as AppKit reports it
+    private func crossing(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: point, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                             trackingNumber: 0, userData: nil))
+    }
+
+    /// Over the outline the cursor is the resize cursor of that part, and over the rest of the
+    /// device the arrow again
+    func testTheCursorFollowsTheOutline() throws {
+        let (controller, window) = try makeIPadWindow()
+        defer {
+            controller.close()
+            NSCursor.arrow.set()
+        }
+        let view = try frameView(in: window)
+        let model = try XCTUnwrap(view.layoutModel).bodyRect
+        func move(to point: CGPoint) throws {
+            view.mouseMoved(with: try mouseEvent(.mouseMoved, at: view.convert(point, to: nil), in: window))
+        }
+
+        try move(to: CGPoint(x: model.maxX - 2, y: model.midY))
+        XCTAssertEqual(looks(.current), looks(.frameResize(position: .right, directions: .all)))
+        try move(to: CGPoint(x: model.midX, y: model.minY + 2))
+        XCTAssertEqual(looks(.current), looks(.frameResize(position: .top, directions: .all)))
+        try move(to: CGPoint(x: model.midX, y: model.midY))
+        XCTAssertEqual(looks(.current), looks(.arrow))
+        XCTAssertNotEqual(looks(.arrow), looks(.frameResize(position: .right, directions: .all)))
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// The mouse entering or leaving can be old news: what piles up during a drag is handled
+    /// after it. The cursor goes by where the mouse is now, not by where such an event was.
+    func testTheCursorGoesByWhereTheMouseIsNow() throws {
+        let (controller, window) = try makeIPadWindow()
+        let view = try frameView(in: window)
+        defer {
+            view.mouseLocation = { NSEvent.mouseLocation }
+            controller.close()
+            NSCursor.arrow.set()
+        }
+        let model = try XCTUnwrap(view.layoutModel).bodyRect
+        let edge = CGPoint(x: model.maxX - 2, y: model.midY), middle = CGPoint(x: model.midX, y: model.midY)
+        func rest(at point: CGPoint) {
+            let onScreen = window.convertPoint(toScreen: view.convert(point, to: nil))
+            view.mouseLocation = { onScreen }
+        }
+
+        // the mouse rests on the right edge; that it left the device in the middle is old news
+        rest(at: edge)
+        view.mouseExited(with: try crossing(.mouseExited, at: view.convert(middle, to: nil), in: window))
+        XCTAssertEqual(looks(.current), looks(.frameResize(position: .right, directions: .all)))
+        // and so is that it came in at the edge, with the mouse in the middle by now
+        rest(at: middle)
+        view.mouseEntered(with: try crossing(.mouseEntered, at: view.convert(edge, to: nil), in: window))
+        XCTAssertEqual(looks(.current), looks(.arrow))
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// AppKit rebuilds the cursor rectangles each time the window changes under the mouse. During
+    /// a drag the cursor stays that of the dragged part, wherever the mouse is; once the drag is
+    /// over and the mouse is off the outline, it is none of the outline's any more.
+    func testTheCursorOfADragLastsAsLongAsTheDrag() throws {
+        let (controller, window) = try makeIPadWindow()
+        defer {
+            controller.close()
+            NSCursor.arrow.set()
+        }
+        window.setFrameTopLeftPoint(CGPoint(x: 400, y: 900))
+        let view = try frameView(in: window)
+        let model = try XCTUnwrap(view.layoutModel).bodyRect
+        let forward = view.onResizeDrag
+        var during: [ResizeZone?] = []
+        view.onResizeDrag = { phase, zone, delta in
+            forward?(phase, zone, delta)
+            guard phase == .changed else { return }
+            window.resetCursorRects()
+            during.append(view.cursorZone)
+        }
+        // far to the left of the device: the window stops at its smallest size, the mouse goes on
+        try drag(from: CGPoint(x: model.maxX - 2, y: model.midY),
+                 by: [CGSize(width: -100, height: 0), CGSize(width: -3000, height: 0), CGSize(width: -3000, height: 0)],
+                 in: window)
+        XCTAssertEqual(during, [.right, .right, .right])
+        XCTAssertLessThan(try body(in: window).width, model.width - 100)
+        XCTAssertNil(view.cursorZone)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// With the mouse still on the outline when the drag ends, the cursor stays that part's
+    func testTheCursorStaysAfterADragThatEndsOnTheOutline() throws {
+        let (controller, window) = try makeIPadWindow()
+        defer {
+            controller.close()
+            NSCursor.arrow.set()
+        }
+        window.setFrameTopLeftPoint(CGPoint(x: 400, y: 900))
+        let view = try frameView(in: window)
+        let model = try XCTUnwrap(view.layoutModel).bodyRect
+        try drag(from: CGPoint(x: model.maxX - 2, y: model.midY), by: [CGSize(width: 40, height: 0)], in: window)
+        XCTAssertEqual(try body(in: window).width, model.width + 40, accuracy: 1.5)
+        XCTAssertEqual(view.cursorZone, .right)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// After a drag the mouse is followed anew: what AppKit noted about the mouse while the
+    /// window changed under it does not count any more
+    func testTheMouseIsFollowedAnewAfterADrag() throws {
+        let (controller, window) = try makeIPadWindow()
+        defer { controller.close() }
+        window.setFrameTopLeftPoint(CGPoint(x: 400, y: 900))
+        let view = try frameView(in: window)
+        let model = try XCTUnwrap(view.layoutModel).bodyRect
+        let before = view.trackingAreas
+        XCTAssertEqual(before.count, 1)
+        try drag(from: CGPoint(x: model.maxX - 2, y: model.midY), by: [CGSize(width: 40, height: 0)], in: window)
+        let after = view.trackingAreas
+        XCTAssertEqual(after.count, 1)
+        XCTAssertFalse(after.first === before.first)
+        XCTAssertEqual(after.first?.options, before.first?.options)
         XCTAssertFalse(window.isVisible)
     }
 
