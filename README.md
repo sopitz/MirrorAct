@@ -42,6 +42,12 @@ for connecting a device.
 - **iPhone or iPad wirelessly:** on the device, open Control Center → Screen Mirroring → "MirrorAct". The first time, enter the code shown in the start window. If "MirrorAct" does not appear, turn on AirPlay Receiver in macOS (General → AirDrop & Handoff).
 - **Android phone:** MirrorAct needs adb, from Homebrew (`brew install android-platform-tools`) or from the Android SDK (`~/Library/Android/sdk`). Turn on USB debugging once (Settings → About phone → tap "Build number" seven times, then Settings → Developer options → USB debugging), connect the phone, tap "Allow" on the phone and click it in the start window. For Wi-Fi, right-click the phone in the start window → "Use Wi-Fi Instead of Cable" and then unplug the cable – an open window continues over Wi-Fi – or pair it without a cable under Connect a Device → Android (Android 11 or later).
 
+**Menu bar instead of the Dock:** turn on "Show in the menu bar instead of the Dock" under
+Settings → General → Menu bar. MirrorAct then starts without a window and keeps your devices, the
+AirPlay name and the code in a panel under its menu bar icon; from there you mirror a device or
+open the start window, the editor and Settings. The Dock icon and the menus show only while a
+MirrorAct window is open, so ⌘-Tab and the Device menu still work for the mirror windows.
+
 ### 3. Frame, capture, present
 
 The mirror window shows only the device in its frame. Move the mouse over it and a tool rail
@@ -62,6 +68,10 @@ appears next to it; right-click shows every function.
 
 <img src="docs/framed.jpg" width="800" alt="Framed iPhone screenshot on a blue gradient">
 
+**Menu bar mode:** the devices, the AirPlay name and the code under the menu bar icon
+
+<img src="docs/menu-bar.jpg" width="800" alt="MirrorAct's panel under its menu bar icon, with three devices, the code for wireless mirroring and the commands">
+
 **iPhone Duo:** the frame follows the phone when it is folded or unfolded
 
 | Closed | Open |
@@ -80,6 +90,7 @@ appears next to it; right-click shows every function.
 - **iPhone and iPad control** (optional, for developers): mouse, trackpad and keyboard through a test agent on the device (WebDriverAgent), by cable or wirelessly; see [Controlling an iPhone or iPad](#controlling-an-iphone-or-ipad).
 - **Device frames** drawn for each model: notch, Dynamic Island, home button, iPad, iPhone Duo closed and open, Android with punch-hole camera (position and corner radius read from the phone), portrait and landscape. Seven frame colors.
 - **Window without chrome:** only the device on your desktop. A tool rail appears next to it on hover: Record, Photo, Sound, On Top, Full Screen, Style, and with experimental features on also Text and Translate. Right-click shows every function.
+- **Menu bar mode** (optional): MirrorAct in the menu bar instead of the Dock, with the devices, the AirPlay name and the code in a panel; the Dock icon shows only while one of its windows is open.
 - **Keep on top** (⌘T): the mirror window floats above other windows. With "Also above full-screen apps" (Settings → General, the Device menu or right-click) it also shows on every desktop and above other apps in full screen; clicking it then no longer brings MirrorAct to the front.
 - **Style panel:** size (life-size, pixel-perfect, point-perfect, fit), frame on/off, frame color, background (transparent, gradients, color, image), padding, shadow, aspect ratio (1:1, 16:9, 9:16, 4:3).
 - **Screenshots and recordings** with or without frame and background. Transparent backgrounds produce PNG or HEVC with alpha for Keynote and video editors, otherwise H.264. Drag screenshots straight out of the window.
@@ -96,7 +107,8 @@ The user interface is available in English, German, and Simplified Chinese (tran
 ⌘1 life-size, ⌘2 pixel-perfect, ⌘0 point-perfect, ⌘E editor; with experimental features on also
 ⌥⌘T copy text and ⇧⌘T translate.
 
-Settings live under MirrorAct → Settings, the log in `~/Library/Logs/MirrorAct.log`.
+Settings live under MirrorAct → Settings (in menu bar mode also in the panel of the menu bar icon),
+the log in `~/Library/Logs/MirrorAct.log`.
 
 ## Copying and translating text
 
