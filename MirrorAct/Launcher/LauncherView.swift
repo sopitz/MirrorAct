@@ -30,7 +30,7 @@ struct LauncherView: View {
                 .padding(.bottom, 18)
             ScrollView {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                    ForEach(preview?.cards ?? cards) { card in
+                    ForEach(preview?.cards ?? DeviceList.cards(model: model, settings: settings)) { card in
                         DeviceCard(model: card) { open(card) }
                             .contextMenu {
                                 if let device = card.androidDevice, device.state == .ready, !device.isWireless {
@@ -54,6 +54,9 @@ struct LauncherView: View {
         .frame(width: 760, height: 520)
         .background(background)
         .sheet(isPresented: $showGuide) { ConnectGuide(platform: guidePlatform) }
+        // the menu bar asks for the guide through the start window, which it opens for it
+        .onAppear(perform: showRequestedGuide)
+        .onChange(of: model.guideRequest) { showRequestedGuide() }
         .alert(item: $wirelessHint) { card in
             Alert(title: Text("Mirror \(card.name) wirelessly"),
                   message: Text(String(localized: "On the device: Control Center → Screen Mirroring → “\(settings.receiverName)”.")
@@ -72,7 +75,7 @@ struct LauncherView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("MirrorAct")
                     .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text(preview?.status ?? statusLine)
+                Text(preview?.status ?? DeviceList.statusLine(model: model))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
@@ -93,17 +96,6 @@ struct LauncherView: View {
         .controlSize(.large)
     }
 
-    private var statusLine: String {
-        let connected = usb.devices.count + android.devices.count
-        let wireless = model.activeWirelessClient != nil
-        switch (connected, wireless) {
-        case (0, false): return String(localized: "Connect a device by cable or wirelessly")
-        case (0, true): return String(localized: "Mirroring wirelessly")
-        case (1, _): return wireless ? String(localized: "1 device via cable · mirroring wirelessly") : String(localized: "1 device via cable – click to mirror")
-        default: return String(localized: "\(connected) devices via cable") + (wireless ? String(localized: " · mirroring wirelessly") : "")
-        }
-    }
-
     private var background: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
@@ -112,20 +104,44 @@ struct LauncherView: View {
         }
     }
 
-    // MARK: Cards
+    private func showRequestedGuide() {
+        guard preview == nil, let platform = model.guideRequest else { return }
+        model.guideRequest = nil
+        guidePlatform = platform
+        showGuide = true
+    }
 
-    private var cards: [DeviceCard.Model] {
+    private func open(_ card: DeviceCard.Model) {
+        if let device = card.androidDevice {
+            model.openAndroidDevice(device)
+        } else if let device = card.cableDevice {
+            model.openCableDevice(device)
+        } else if card.transport == .wireless {
+            wirelessHint = card
+        } else {
+            guidePlatform = card.transport == .android ? .android : .apple
+            showGuide = true
+        }
+    }
+}
+
+// MARK: - Devices
+
+/// What the start window and the menu bar show of the devices, and the line about them
+@MainActor
+enum DeviceList {
+    static func cards(model: AppModel, settings: AppSettings) -> [DeviceCard.Model] {
         var result: [DeviceCard.Model] = []
-        let connected = Set(usb.devices.map(\.id))
-        for device in usb.devices {
+        let connected = Set(model.usb.devices.map(\.id))
+        for device in model.usb.devices {
             let mirroring = model.isMirroring(cableDevice: device.id)
             result.append(.init(id: "cable:\(device.id)", name: device.name,
                                 modelIdentifier: settings.modelIdentifier(forDeviceNamed: device.name),
                                 status: mirroring ? String(localized: "Mirroring") : String(localized: "Ready via cable"),
                                 state: mirroring ? .mirroring : .ready, transport: .cable, cableDevice: device))
         }
-        let androidConnected = Set(android.devices.map(\.stableID))
-        for device in android.devices {
+        let androidConnected = Set(model.android.devices.map(\.stableID))
+        for device in model.android.devices {
             let mirroring = model.isMirroring(androidDevice: device)
             let status: String
             switch device.state {
@@ -162,16 +178,14 @@ struct LauncherView: View {
         return result
     }
 
-    private func open(_ card: DeviceCard.Model) {
-        if let device = card.androidDevice {
-            model.openAndroidDevice(device)
-        } else if let device = card.cableDevice {
-            model.openCableDevice(device)
-        } else if card.transport == .wireless {
-            wirelessHint = card
-        } else {
-            guidePlatform = card.transport == .android ? .android : .apple
-            showGuide = true
+    static func statusLine(model: AppModel) -> String {
+        let connected = model.usb.devices.count + model.android.devices.count
+        let wireless = model.activeWirelessClient != nil
+        switch (connected, wireless) {
+        case (0, false): return String(localized: "Connect a device by cable or wirelessly")
+        case (0, true): return String(localized: "Mirroring wirelessly")
+        case (1, _): return wireless ? String(localized: "1 device via cable · mirroring wirelessly") : String(localized: "1 device via cable – click to mirror")
+        default: return String(localized: "\(connected) devices via cable") + (wireless ? String(localized: " · mirroring wirelessly") : "")
         }
     }
 }
@@ -195,6 +209,14 @@ struct DeviceCard: View {
             case .cable: "cable.connector"
             case .wireless: "wifi"
             case .android: "smartphone"
+            }
+        }
+
+        var statusColor: Color {
+            switch state {
+            case .ready: .green
+            case .mirroring: .accentColor
+            case .offline: .secondary
             }
         }
     }
@@ -231,7 +253,7 @@ struct DeviceCard: View {
                             .lineLimit(1)
                     }
                     .font(.system(size: 11))
-                    .foregroundStyle(statusColor)
+                    .foregroundStyle(model.statusColor)
                 }
             }
             .padding(14)
@@ -243,13 +265,6 @@ struct DeviceCard: View {
         .onHover { hovering = $0 }
     }
 
-    private var statusColor: Color {
-        switch model.state {
-        case .ready: return .green
-        case .mirroring: return .accentColor
-        case .offline: return .secondary
-        }
-    }
 }
 
 /// small device image in the matching frame (Notch, Dynamic Island …)

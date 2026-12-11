@@ -18,6 +18,22 @@
         }
       }
     },
+    "Connect a Device …" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerät verbinden …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接设备…"
+          }
+        }
+      }
+    },
     "Control was interrupted: %@" : {
       "localizations" : {
         "de" : {
@@ -50,6 +66,38 @@
         }
       }
     },
+    "Menu bar" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menüleiste"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "菜单栏"
+          }
+        }
+      }
+    },
+    "MirrorAct then starts without a window: the devices, the name and the code are in the menu bar. The Dock icon and the menus show only while one of its windows is open." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MirrorAct startet dann ohne Fenster: Geräte, Name und Code sind in der Menüleiste. Das Dock-Symbol und die Menüs erscheinen nur, solange eines seiner Fenster offen ist."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MirrorAct 启动时将不再打开窗口：设备、名称和验证码都在菜单栏中。仅当它的某个窗口打开时，才会显示程序坞图标和菜单。"
+          }
+        }
+      }
+    },
     "no details" : {
       "localizations" : {
         "de" : {
@@ -66,6 +114,22 @@
         }
       }
     },
+    "Open Start Window" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startfenster öffnen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开启动窗口"
+          }
+        }
+      }
+    },
     "Otherwise click “Control” in the mirror window. Needs Xcode and Developer Mode on the device." : {
       "localizations" : {
         "de" : {
@@ -78,6 +142,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "否则，请在镜像窗口中点击“控制”。需要在 Mac 上安装 Xcode，并在设备上开启开发者模式。"
+          }
+        }
+      }
+    },
+    "Quit MirrorAct" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MirrorAct beenden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出 MirrorAct"
+          }
+        }
+      }
+    },
+    "Settings …" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einstellungen …"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置…"
+          }
+        }
+      }
+    },
+    "Show in the menu bar instead of the Dock" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In der Menüleiste statt im Dock zeigen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在菜单栏而非程序坞中显示"
           }
         }
       }

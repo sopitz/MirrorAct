@@ -163,6 +163,12 @@ struct GeneralSettingsView: View {
                     }
                 }
             }
+            Section("Menu bar") {
+                Toggle("Show in the menu bar instead of the Dock", isOn: $settings.menuBarMode)
+                Text("MirrorAct then starts without a window: the devices, the name and the code are in the menu bar. The Dock icon and the menus show only while one of its windows is open.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Window") {
                 Toggle("Show device frame", isOn: $settings.showFrame)
                 Toggle("Keep on top", isOn: $settings.alwaysOnTop)

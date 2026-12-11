@@ -52,6 +52,8 @@ final class AppSettings: ObservableObject {
     @Published var alwaysShowTools: Bool { didSet { defaults.set(alwaysShowTools, forKey: "alwaysShowTools") } }
     /// Start iPhone/iPad control right away on connect (otherwise only via “Control”)
     @Published var autoStartControl: Bool { didSet { defaults.set(autoStartControl, forKey: "autoStartControl") } }
+    /// Lives in the menu bar instead of the Dock, without a start window at launch (`MenuBarMode`)
+    @Published var menuBarMode: Bool { didSet { defaults.set(menuBarMode, forKey: "menuBarMode") } }
     /// Functions that are still being tried out (`FeatureGate`): off, the app shows none of them
     @Published var experimentalFeatures: Bool {
         didSet { defaults.set(experimentalFeatures, forKey: "experimentalFeatures") }
@@ -101,6 +103,7 @@ final class AppSettings: ObservableObject {
             "recordWithFrame": false,
             "alwaysShowTools": false,
             "autoStartControl": true,
+            "menuBarMode": false,
             "experimentalFeatures": false,
             "translationLanguage": "system",
             "translationEngine": "apple",
@@ -118,6 +121,7 @@ final class AppSettings: ObservableObject {
         recordWithFrame = defaults.bool(forKey: "recordWithFrame")
         alwaysShowTools = defaults.bool(forKey: "alwaysShowTools")
         autoStartControl = defaults.bool(forKey: "autoStartControl")
+        menuBarMode = defaults.bool(forKey: "menuBarMode")
         experimentalFeatures = defaults.bool(forKey: "experimentalFeatures")
         translationLanguage = defaults.string(forKey: "translationLanguage") ?? "system"
         translationEngine = defaults.string(forKey: "translationEngine") ?? "apple"
