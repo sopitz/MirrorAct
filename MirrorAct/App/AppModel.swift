@@ -120,6 +120,7 @@ final class AppModel: ObservableObject {
         pinRequested = false
 
         if let session = wirelessSession, let controller = controllers[session.id] {
+            session.placementKey = Self.wirelessPlacementKey(client)
             session.deviceName = client.name
             session.modelIdentifier = client.model
             session.state = .connecting
@@ -131,6 +132,7 @@ final class AppModel: ObservableObject {
 
         let session = MirrorSession(id: "airplay", kind: .wireless, deviceName: client.name,
                                     modelIdentifier: client.model, muted: !settings.playAudio)
+        session.placementKey = Self.wirelessPlacementKey(client)
         session.audioSampleRate = AACAudioPlayer.Format.airPlay.sampleRate
         session.onMuteChange = { [weak self] muted in self?.receiver.audio.muted = muted }
         session.onClose = { [weak self, weak session] in
@@ -148,6 +150,11 @@ final class AppModel: ObservableObject {
         let controller = MirrorWindowController(session: session)
         controllers[session.id] = controller
         controller.present()
+    }
+
+    /// One window serves every device that connects wirelessly; each has its own size and place
+    private static func wirelessPlacementKey(_ client: AirPlayReceiver.Client) -> String {
+        "airplay:\(client.deviceID)"
     }
 
     private func wirelessDisconnected() {

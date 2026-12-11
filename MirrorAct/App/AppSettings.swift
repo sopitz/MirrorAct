@@ -154,6 +154,10 @@ final class AppSettings: ObservableObject {
            let list = try? JSONDecoder().decode([KnownDevice].self, from: data) {
             knownDevices = list
         }
+        if let data = defaults.data(forKey: "windowPlacements"),
+           let list = try? JSONDecoder().decode([StoredPlacement].self, from: data) {
+            windowPlacements = list
+        }
     }
 
     var pinNumber: Int32 { Int32(pin) ?? 0 }
@@ -254,5 +258,33 @@ final class AppSettings: ObservableObject {
     /// Model identifier for a device name, learned via AirPlay (USB provides none).
     func modelIdentifier(forDeviceNamed name: String) -> String? {
         knownDevices.first { $0.name == name && $0.modelIdentifier != nil }?.modelIdentifier
+    }
+
+    // MARK: Mirror windows
+
+    /// Where a device's mirror window was left, under the device's `MirrorSession.placementKey`
+    private struct StoredPlacement: Codable {
+        var key: String
+        var placement: WindowPlacement
+    }
+
+    /// as many devices as the app keeps a window's place for
+    static let windowPlacementLimit = 24
+
+    /// the one of the device mirrored most recently first
+    private var windowPlacements: [StoredPlacement] = []
+
+    func windowPlacement(for key: String) -> WindowPlacement? {
+        windowPlacements.first { $0.key == key }?.placement
+    }
+
+    func rememberWindowPlacement(_ placement: WindowPlacement, for key: String) {
+        if let first = windowPlacements.first, first.key == key, first.placement == placement { return }
+        var list = windowPlacements.filter { $0.key != key }
+        list.insert(StoredPlacement(key: key, placement: placement), at: 0)
+        windowPlacements = Array(list.prefix(Self.windowPlacementLimit))
+        if let data = try? JSONEncoder().encode(windowPlacements) {
+            defaults.set(data, forKey: "windowPlacements")
+        }
     }
 }
