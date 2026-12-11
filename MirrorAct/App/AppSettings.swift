@@ -54,6 +54,8 @@ final class AppSettings: ObservableObject {
     @Published var autoStartControl: Bool { didSet { defaults.set(autoStartControl, forKey: "autoStartControl") } }
     /// Lives in the menu bar instead of the Dock, without a start window at launch (`MenuBarMode`)
     @Published var menuBarMode: Bool { didSet { defaults.set(menuBarMode, forKey: "menuBarMode") } }
+    /// In menu bar mode: the Dock icon and the menus while one of the app's windows is open
+    @Published var menuBarDockIcon: Bool { didSet { defaults.set(menuBarDockIcon, forKey: "menuBarDockIcon") } }
     /// Functions that are still being tried out (`FeatureGate`): off, the app shows none of them
     @Published var experimentalFeatures: Bool {
         didSet { defaults.set(experimentalFeatures, forKey: "experimentalFeatures") }
@@ -104,6 +106,7 @@ final class AppSettings: ObservableObject {
             "alwaysShowTools": false,
             "autoStartControl": true,
             "menuBarMode": false,
+            "menuBarDockIcon": false,
             "experimentalFeatures": false,
             "translationLanguage": "system",
             "translationEngine": "apple",
@@ -122,6 +125,7 @@ final class AppSettings: ObservableObject {
         alwaysShowTools = defaults.bool(forKey: "alwaysShowTools")
         autoStartControl = defaults.bool(forKey: "autoStartControl")
         menuBarMode = defaults.bool(forKey: "menuBarMode")
+        menuBarDockIcon = defaults.bool(forKey: "menuBarDockIcon")
         experimentalFeatures = defaults.bool(forKey: "experimentalFeatures")
         translationLanguage = defaults.string(forKey: "translationLanguage") ?? "system"
         translationEngine = defaults.string(forKey: "translationEngine") ?? "apple"

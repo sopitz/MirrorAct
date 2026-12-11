@@ -43,11 +43,15 @@ zum Verbinden.
 - **Android-Telefon:** MirrorAct braucht adb, aus Homebrew (`brew install android-platform-tools`) oder aus dem Android-SDK (`~/Library/Android/sdk`). Einmalig USB-Debugging einschalten (Einstellungen → Telefoninfo → siebenmal auf «Build-Nummer» tippen, dann Einstellungen → Entwickleroptionen → USB-Debugging), Telefon anschliessen, auf dem Telefon «Zulassen» tippen und es im Startfenster anklicken. Für WLAN: Rechtsklick auf das Telefon im Startfenster → «WLAN statt Kabel verwenden» und danach das Kabel abziehen – ein offenes Fenster läuft über WLAN weiter –, oder ohne Kabel unter Gerät verbinden → Android koppeln (ab Android 11).
 
 **Menüleiste statt Dock:** Unter Einstellungen → Allgemein → Menüleiste «In der Menüleiste statt
-im Dock zeigen» einschalten. MirrorAct startet dann ohne Fenster und zeigt deine Geräte, den
-AirPlay-Namen und den Code in einem Panel unter seinem Symbol in der Menüleiste; von dort spiegelst
-du ein Gerät oder öffnest Startfenster, Editor und Einstellungen. Das Dock-Symbol und die Menüs
-erscheinen nur, solange ein Fenster von MirrorAct offen ist – so funktionieren ⌘-Tab und das Menü
-«Gerät» auch für die Spiegelfenster.
+im Dock zeigen» einschalten. MirrorAct startet dann ohne Fenster und ohne Dock-Symbol und zeigt
+deine Geräte, den AirPlay-Namen und den Code in einem Panel unter seinem Symbol in der Menüleiste;
+von dort spiegelst du ein Gerät oder öffnest Startfenster, Editor und Einstellungen. Die
+Spiegelfenster behalten ihre Werkzeugleiste und das Rechtsklick-Menü. Mit «Dock-Symbol zeigen,
+solange ein Fenster offen ist» erscheinen das Dock-Symbol und die Menüs wieder, solange ein Fenster
+von MirrorAct offen ist – so funktionieren ⌘-Tab und das Menü «Gerät» auch für die Spiegelfenster.
+Unter macOS 27 (geprüft bis 27.2) kann eine App, die das Dock verlassen hat, nicht zurück, solange
+sie läuft: Dort wirkt diese Option nicht, und das Ausschalten der Menüleiste wirkt erst nach einem
+Neustart.
 
 ### 3. Rahmen, festhalten, präsentieren
 
@@ -93,7 +97,7 @@ Die Bilder zeigen die englische Oberfläche.
 - **iPhone und iPad bedienen** (optional, für Entwickler): Maus, Trackpad und Tastatur über einen Test-Agent auf dem Gerät (WebDriverAgent), per Kabel oder kabellos; siehe [iPhone oder iPad bedienen](#iphone-oder-ipad-bedienen).
 - **Gerätrahmen** pro Modell gezeichnet: Notch, Dynamic Island, Home-Button, iPad, iPhone Duo zu- und aufgeklappt, Android mit Kameraloch (Lage und Eckenradius liest MirrorAct vom Telefon), hoch und quer. Sieben Rahmenfarben.
 - **Fenster ohne Leiste:** nur das Gerät auf dem Schreibtisch. Fährt die Maus darüber, erscheint daneben eine Werkzeugleiste: Aufnahme, Foto, Ton, Oben, Vollbild, Stil, und mit eingeschalteten experimentellen Funktionen auch Text und Übersetzen. Ein Rechtsklick zeigt alle Funktionen.
-- **Menüleiste statt Dock** (optional): MirrorAct in der Menüleiste statt im Dock, mit Geräten, AirPlay-Name und Code in einem Panel; das Dock-Symbol erscheint nur, solange eines seiner Fenster offen ist.
+- **Menüleiste statt Dock** (optional): MirrorAct in der Menüleiste statt im Dock, mit Geräten, AirPlay-Name und Code in einem Panel; auf Wunsch mit Dock-Symbol, solange eines seiner Fenster offen ist.
 - **Immer im Vordergrund** (⌘T): das Spiegelfenster schwebt über anderen Fenstern. Mit «Auch über Vollbild-Apps» (Einstellungen → Allgemein, Menü «Gerät» oder Rechtsklick) erscheint es auch auf jedem Schreibtisch und über anderen Apps im Vollbild; ein Klick darauf holt MirrorAct dann nicht mehr nach vorn.
 - **Stil-Panel:** Grösse (lebensgross, pixelgenau, punktgenau, Bildschirm füllen), Rahmen an/aus, Rahmenfarbe, Hintergrund (transparent, Verläufe, Farbe, Bild), Abstand, Schatten, Format (1:1, 16:9, 9:16, 4:3).
 - **Screenshots und Aufnahmen** mit oder ohne Rahmen und Hintergrund. Mit transparentem Hintergrund entstehen PNG bzw. HEVC mit Alpha für Keynote und Schnittprogramme, sonst H.264. Screenshots lassen sich direkt aus dem Fenster ziehen.
@@ -110,7 +114,7 @@ Die Oberfläche gibt es auf Englisch, Deutsch und vereinfachtem Chinesisch (übe
 ⌘T immer im Vordergrund, ⌘1 lebensgross, ⌘2 pixelgenau, ⌘0 punktgenau, ⌘E Editor; mit eingeschalteten
 experimentellen Funktionen auch ⌥⌘T Text kopieren und ⇧⌘T Übersetzen.
 
-Einstellungen unter MirrorAct → Einstellungen (in der Menüleiste statt im Dock auch im Panel des
+Einstellungen unter MirrorAct → Einstellungen (in der Menüleiste statt im Dock im Panel des
 Symbols in der Menüleiste), das Log in `~/Library/Logs/MirrorAct.log`.
 
 ## Text kopieren und übersetzen

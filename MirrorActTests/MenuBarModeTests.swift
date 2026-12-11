@@ -4,8 +4,8 @@ import SwiftUI
 import XCTest
 @testable import MirrorAct
 
-/// Menu bar mode (issue #46): the Dock icon only while a window of the app is open, no start
-/// window at launch, and the panel of the menu bar icon. The tests change neither the setting nor
+/// Menu bar mode (issue #46): no Dock icon, or with the option only while a window of the app is
+/// open, no start window at launch, and the panel of the menu bar icon. The tests change neither the setting nor
 /// the app's activation policy: either would put an icon into the menu bar of whoever runs them,
 /// or take the test host out of the Dock.
 @MainActor
@@ -20,31 +20,41 @@ final class MenuBarModeTests: XCTestCase {
     // MARK: Dock icon
 
     func testWithTheSettingOffTheAppStaysInTheDock() {
-        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: false, windows: []))
-        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: false, windows: [state(menuBar: true)]))
+        for dockIcon in [false, true] {
+            XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: false, dockIcon: dockIcon, windows: []))
+            XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: false, dockIcon: dockIcon, windows: [state(menuBar: true)]))
+        }
+    }
+
+    /// Without the option for the Dock icon the app stays out of the Dock whatever is open
+    func testWithoutTheDockIconOptionNoWindowBringsTheIconBack() {
+        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: false, windows: []))
+        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: false,
+                                               windows: [state(titled: true), state(mirror: true),
+                                                         state(visible: false, minimized: true, mirror: true)]))
     }
 
     func testWithoutAWindowTheAppLeavesTheDock() {
-        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, windows: []))
+        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true, windows: []))
         // SwiftUI keeps a closed window of a scene, hidden
-        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, windows: [state(visible: false, titled: true)]))
+        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true, windows: [state(visible: false, titled: true)]))
     }
 
     func testAWindowOfTheAppBringsTheDockIconBack() {
         // the start window, Settings, the editor
-        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true, windows: [state(titled: true)]))
+        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true, windows: [state(titled: true)]))
         // a mirror window has no title bar
-        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true, windows: [state(mirror: true)]))
+        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true, windows: [state(mirror: true)]))
         // a minimized window can only be brought back from the Dock
-        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true,
+        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true,
                                               windows: [state(visible: false, minimized: true, mirror: true)]))
     }
 
     func testThePanelOfTheMenuBarAndHelperWindowsKeepNoDockIcon() {
-        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, windows: [state(titled: true, menuBar: true)]))
+        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true, windows: [state(titled: true, menuBar: true)]))
         // the window the translation keeps in a corner of the screen, and the like
-        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, windows: [state()]))
-        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true,
+        XCTAssertFalse(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true, windows: [state()]))
+        XCTAssertTrue(MenuBarMode.showsInDock(menuBarMode: true, dockIcon: true,
                                               windows: [state(menuBar: true), state(), state(mirror: true)]))
     }
 
@@ -76,10 +86,12 @@ final class MenuBarModeTests: XCTestCase {
         XCTAssertFalse(MirrorActApp.opensStartWindowAtLaunch(testing: true, menuBarMode: false))
     }
 
-    func testTheSettingIsOffUntilItIsTurnedOn() throws {
+    func testTheSettingsAreOffUntilTheyAreTurnedOn() throws {
         let settings = AppSettings.shared
         XCTAssertFalse(settings.menuBarMode)
         XCTAssertEqual(settings.defaults.object(forKey: "menuBarMode") as? Bool, false)
+        XCTAssertFalse(settings.menuBarDockIcon)
+        XCTAssertEqual(settings.defaults.object(forKey: "menuBarDockIcon") as? Bool, false)
     }
 
     // MARK: Panel

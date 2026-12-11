@@ -82,18 +82,66 @@
         }
       }
     },
-    "MirrorAct then starts without a window: the devices, the name and the code are in the menu bar. The Dock icon and the menus show only while one of its windows is open." : {
+    "MirrorAct then starts without a window and without a Dock icon: the devices, the name and the code are in the menu bar." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MirrorAct startet dann ohne Fenster: Geräte, Name und Code sind in der Menüleiste. Das Dock-Symbol und die Menüs erscheinen nur, solange eines seiner Fenster offen ist."
+            "value" : "MirrorAct startet dann ohne Fenster und ohne Dock-Symbol: Geräte, Name und Code sind in der Menüleiste."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MirrorAct 启动时将不再打开窗口：设备、名称和验证码都在菜单栏中。仅当它的某个窗口打开时，才会显示程序坞图标和菜单。"
+            "value" : "MirrorAct 启动时将不再打开窗口，也不显示程序坞图标：设备、名称和验证码都在菜单栏中。"
+          }
+        }
+      }
+    },
+    "Show the Dock icon while a window is open" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock-Symbol zeigen, solange ein Fenster offen ist"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有窗口打开时显示程序坞图标"
+          }
+        }
+      }
+    },
+    "Brings back ⌘-Tab and the menus for the mirror windows." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Damit gibt es für die Spiegelfenster wieder ⌘-Tab und die Menüs."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "镜像窗口将重新支持 ⌘-Tab 和菜单。"
+          }
+        }
+      }
+    },
+    "This version of macOS doesn’t allow it: once MirrorAct has left the Dock, it can’t come back while it runs." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese macOS-Version lässt das nicht zu: Hat MirrorAct das Dock einmal verlassen, kann es nicht zurück, solange es läuft."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 macOS 版本不允许这样做：MirrorAct 一旦离开程序坞，在运行期间就无法返回。"
           }
         }
       }

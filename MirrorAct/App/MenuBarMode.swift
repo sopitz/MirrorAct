@@ -2,10 +2,11 @@
 import AppKit
 import Combine
 
-/// Menu bar mode (issue #46): MirrorAct lives in the menu bar and leaves the Dock. While one of
-/// its windows is open it shows its Dock icon and its menu bar as usual, so that ⌘-Tab and the
-/// Device menu with its shortcuts keep working for the mirror windows; once only the menu bar
-/// icon is left, it leaves the Dock again. With the setting off nothing changes.
+/// Menu bar mode (issue #46): MirrorAct lives in the menu bar and leaves the Dock. With the
+/// option for the Dock icon it shows its Dock icon and its menu bar as usual while one of its
+/// windows is open, so that ⌘-Tab and the Device menu with its shortcuts keep working for the
+/// mirror windows; once only the menu bar icon is left, it leaves the Dock again. With the
+/// setting off nothing changes.
 @MainActor
 final class MenuBarMode: ObservableObject {
     static let shared = MenuBarMode()
@@ -29,8 +30,9 @@ final class MenuBarMode: ObservableObject {
     }
 
     /// Whether the app shows its Dock icon and its menu bar
-    nonisolated static func showsInDock(menuBarMode: Bool, windows: [WindowState]) -> Bool {
+    nonisolated static func showsInDock(menuBarMode: Bool, dockIcon: Bool, windows: [WindowState]) -> Bool {
         guard menuBarMode else { return true }
+        guard dockIcon else { return false }
         return windows.contains { window in
             (window.visible || window.minimized) && !window.menuBar && (window.titled || window.mirror)
         }
@@ -54,8 +56,9 @@ final class MenuBarMode: ObservableObject {
     /// then on
     func start() {
         update()
-        settings.$menuBarMode.dropFirst()
-            // @Published announces a change before it is made: read the setting afterwards
+        settings.$menuBarMode.dropFirst().map { _ in () }
+            .merge(with: settings.$menuBarDockIcon.dropFirst().map { _ in () })
+            // @Published announces a change before it is made: read the settings afterwards
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.update() }
             .store(in: &cancellables)
@@ -80,7 +83,7 @@ final class MenuBarMode: ObservableObject {
     /// Before the app shows a window of its own: the Dock icon and the menu bar are there by the
     /// time the window comes to the front, which then also brings the app's menus with it
     func windowWillOpen() {
-        guard settings.menuBarMode, NSApp.activationPolicy() != .regular else { return }
+        guard settings.menuBarMode, settings.menuBarDockIcon, NSApp.activationPolicy() != .regular else { return }
         apply(.regular)
         // a window that does not come after all (an open panel cancelled) gives the icon back
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.update() }
@@ -100,9 +103,9 @@ final class MenuBarMode: ObservableObject {
         // stays to bring them back with
         guard !NSApp.isHidden else { return }
         let windows = NSApp.windows.map { Self.state(of: $0, menuBarPanel: menuBarPanel) }
-        let policy: NSApplication.ActivationPolicy = Self.showsInDock(menuBarMode: settings.menuBarMode, windows: windows)
-            ? .regular : .accessory
-        apply(policy)
+        let dock = Self.showsInDock(menuBarMode: settings.menuBarMode, dockIcon: settings.menuBarDockIcon,
+                                    windows: windows)
+        apply(dock ? .regular : .accessory)
     }
 
     private func apply(_ policy: NSApplication.ActivationPolicy) {
