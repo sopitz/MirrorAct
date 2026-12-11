@@ -463,9 +463,9 @@ final class MirrorWindowResizeTests: XCTestCase {
 
     // MARK: Resized by the system
 
-    /// A size the system proposes (a window manager, a tile, an edge of the window itself): the
-    /// window follows the side that was changed, in height as well as in width
-    func testTheWindowFollowsTheSideTheSystemChanged() throws {
+    /// A size the system gives all at once (a window manager, a tile) says what the window has to
+    /// fit in: it gets the largest device that fits, whichever of its sides differ from now
+    func testASizeGivenAllAtOnceGetsTheLargestDeviceThatFits() throws {
         let (controller, window) = try makeIPadWindow()
         defer { controller.close() }
         // large enough that the device stays higher than the rail in all of this
@@ -477,30 +477,73 @@ final class MirrorWindowResizeTests: XCTestCase {
             return controller.windowWillResize(window, to: proposal)
         }
 
-        let wider = answer(to: CGSize(width: base.width + 200, height: base.height))
-        XCTAssertEqual(wider.width, base.width + 200, accuracy: 1.5)
-        XCTAssertEqual((wider.width - rail) / wider.height, ratio, accuracy: 0.01)
+        // more room on one side alone is no room for a larger device
+        XCTAssertEqual(answer(to: CGSize(width: base.width + 200, height: base.height)), base)
+        XCTAssertEqual(answer(to: CGSize(width: base.width, height: base.height + 200)), base)
 
+        // less room on one side is less room
         let narrower = answer(to: CGSize(width: base.width - 200, height: base.height))
         XCTAssertEqual(narrower.width, base.width - 200, accuracy: 1.5)
         XCTAssertEqual((narrower.width - rail) / narrower.height, ratio, accuracy: 0.01)
-
-        let higher = answer(to: CGSize(width: base.width, height: base.height + 200))
-        XCTAssertEqual(higher.height, base.height + 200, accuracy: 1.5)
-        XCTAssertEqual((higher.width - rail) / higher.height, ratio, accuracy: 0.01)
 
         let lower = answer(to: CGSize(width: base.width, height: base.height - 100))
         XCTAssertEqual(lower.height, base.height - 100, accuracy: 1.5)
         XCTAssertEqual((lower.width - rail) / lower.height, ratio, accuracy: 0.01)
 
-        // both sides at once, as a tile gives them: the largest device that fits
+        // more room on both sides, as a tile gives it: as wide as the tile here, and lower
         let tile = CGSize(width: base.width + 200, height: base.height + 600)
         let fitted = answer(to: tile)
         XCTAssertEqual(fitted.width, tile.width, accuracy: 1.5)
         XCTAssertLessThan(fitted.height, tile.height)
         XCTAssertEqual((fitted.width - rail) / fitted.height, ratio, accuracy: 0.01)
 
+        // more on one side and less on the other: the lesser one counts
+        let slab = answer(to: CGSize(width: base.width + 400, height: base.height - 100))
+        XCTAssertEqual(slab.height, base.height - 100, accuracy: 1.5)
+        XCTAssertEqual((slab.width - rail) / slab.height, ratio, accuracy: 0.01)
+
         XCTAssertEqual(answer(to: base), base)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// A window manager that moves the window from one half of the display to the other asks for
+    /// the same area again. The window was fitted into it and is as high as the area, or as
+    /// wide: asked again it stays as it is, and does not grow out of the area on the side where
+    /// there was room left.
+    func testAskedAgainForTheAreaItWasFittedIntoTheWindowStaysAsItIs() throws {
+        let half = CGSize(width: 1504, height: 1662)
+        for (name, width, height) in [("upright", 1640, 2360), ("lying", 2360, 1640)] {
+            let session = MirrorSession(id: "resize-\(UUID().uuidString)", kind: .cable, deviceName: "iPad",
+                                        modelIdentifier: nil, muted: true)
+            let controller = MirrorWindowController(session: session)
+            defer { controller.close() }
+            let window = try XCTUnwrap(controller.window)
+            session.sink.push(try TestFrames.blank(width: width, height: height, format: kCVPixelFormatType_32BGRA))
+            turn()
+            controller.setZoom(0.5)
+
+            /// what the window answers, taken on as its size, as the system does
+            func ask(for size: CGSize) -> CGSize {
+                let answer = controller.windowWillResize(window, to: size)
+                window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - answer.height,
+                                       width: answer.width, height: answer.height), display: false)
+                return window.frame.size
+            }
+
+            let fitted = ask(for: half)
+            XCTAssertLessThan(fitted.width, half.width + 1.5, name)
+            XCTAssertLessThan(fitted.height, half.height + 1.5, name)
+            XCTAssertTrue(abs(fitted.width - half.width) < 1.5 || abs(fitted.height - half.height) < 1.5,
+                          "\(name): \(fitted) reaches a side of \(half)")
+            XCTAssertTrue(half.width - fitted.width > 100 || half.height - fitted.height > 100,
+                          "\(name): \(fitted) leaves room on the other side of \(half)")
+
+            XCTAssertEqual(ask(for: half), fitted, name)
+            // and with the side it reached given to the point
+            XCTAssertEqual(ask(for: CGSize(width: half.width, height: fitted.height)), fitted, name)
+            XCTAssertEqual(ask(for: CGSize(width: fitted.width, height: half.height)), fitted, name)
+            XCTAssertFalse(window.isVisible)
+        }
     }
 
     /// While an edge of the window is dragged, the side that is not dragged comes back as it was
@@ -590,16 +633,25 @@ final class MirrorWindowResizeTests: XCTestCase {
         XCTAssertEqual(size.height, try deviceHeight(), accuracy: 1.5)
         controller.windowDidEndLiveResize(ended)
 
-        // Asked all at once instead of dragged: a height the rail alone gives the window says
-        // nothing about the device, and a greater one is the device's
+        // Asked all at once instead of dragged, the window has to fit in what is asked. A height
+        // the rail alone gives the window says nothing about the device, and with more height
+        // alone the device is as wide as it may be already.
         controller.setZoom(0.4)
         let again = window.frame.size
         XCTAssertEqual(again.height, base.height, accuracy: 1.5)
         XCTAssertEqual(controller.windowWillResize(window, to: CGSize(width: again.width, height: again.height - 8)),
                        again)
         XCTAssertEqual(try deviceHeight(), low, accuracy: 0.5)
-        let high = controller.windowWillResize(window, to: CGSize(width: again.width, height: again.height + 100))
-        XCTAssertEqual(high.height, again.height + 100, accuracy: 1.5)
+        XCTAssertEqual(controller.windowWillResize(window, to: CGSize(width: again.width, height: again.height + 100)),
+                       again)
+        // more room in width as well: the device grows into it, beside a rail that is still higher
+        let wide = controller.windowWillResize(window, to: CGSize(width: again.width + 30, height: again.height + 100))
+        XCTAssertEqual(wide.width, again.width + 30, accuracy: 1.5)
+        XCTAssertEqual(wide.height, again.height, accuracy: 1.5)
+        window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - wide.height,
+                               width: wide.width, height: wide.height), display: false)
+        XCTAssertGreaterThan(try deviceHeight(), low + 8)
+        XCTAssertLessThan(try deviceHeight(), again.height - 1)
         XCTAssertFalse(window.isVisible)
     }
 
@@ -630,8 +682,9 @@ final class MirrorWindowResizeTests: XCTestCase {
         defer { controller.close() }
         let view = try frameView(in: window)
         let before = try XCTUnwrap(view.layoutModel).totalSize
+        // more room on both sides, and the width is the lesser of it
         let size = controller.windowWillResize(window, to: CGSize(width: window.frame.width + 200,
-                                                                    height: window.frame.height))
+                                                                    height: window.frame.height + 400))
         window.setFrame(NSRect(origin: window.frame.origin, size: size), display: false)
         let after = try XCTUnwrap(view.layoutModel).totalSize
         XCTAssertEqual(after.width, before.width + 200, accuracy: 1)

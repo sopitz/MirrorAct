@@ -501,16 +501,24 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         liveResize = nil
     }
 
-    /// The system resizes the window: a drag of an edge of the window itself, a window manager,
-    /// a tile. The device keeps its shape, so the window follows the side that was changed. With
-    /// both changed, a drag follows the one that makes the device larger, as a drag of the
-    /// device's own corner does, and a size given all at once gets the largest device that fits.
+    /// The system resizes the window, and the device keeps its shape.
+    ///
+    /// An edge of the window itself that is dragged: the window follows the side that is dragged,
+    /// and with both the one that makes the device larger, as a drag of the device's own corner
+    /// does.
+    ///
+    /// A size given all at once (a window manager, a tile) says what the window has to fit in:
+    /// it gets the largest device that fits, whichever of its sides differ from now. A manager
+    /// that moves the window from one half of the display to the other asks for the same area
+    /// again, and a window that is as high as that area already must not grow out of it for
+    /// being asked to be as wide.
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         guard presentation == nil, !settingFrame else { return frameSize }
         let current = sender.frame.size
         var width = abs(frameSize.width - current.width) > 0.5
         var height = abs(frameSize.height - current.height) > 0.5
         var fit = zooms(for: frameSize)
+        let proposed: CGFloat
         if let live = liveResize {
             // The side that is not dragged comes back as it was when the drag began, or as it is
             // now: neither says it was dragged. A side that was dragged stays one, also when the
@@ -522,23 +530,23 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             // the device's edge by as much as the mouse went, from where the device is, instead
             // of making the device as high as the window at the first step.
             fit.byHeight = (frameSize.height - live.slack) / max(1, layout(for: 1).totalSize.height)
-        }
-        guard width || height else { return current }
-        let proposed: CGFloat
-        switch (width, height) {
-        case (true, false):
-            proposed = fit.byWidth
-        case (false, true):
-            // a height the rail alone gives the window says only what the device has to fit in
-            proposed = liveResize == nil && frameSize.height <= railSize.height ? min(fit.byHeight, zoom) : fit.byHeight
-        default:
-            proposed = liveResize != nil ? max(fit.byWidth, fit.byHeight) : min(fit.byWidth, fit.byHeight)
+            guard width || height else { return current }
+            proposed = width && height ? max(fit.byWidth, fit.byHeight) : width ? fit.byWidth : fit.byHeight
+        } else {
+            guard width || height else { return current }
+            proposed = min(fit.byWidth, fit.byHeight)
         }
         let next = Self.clamped(proposed)
         guard next != zoom else { return contentSize(for: layout(for: zoom)) }
+        let size = contentSize(for: layout(for: next))
+        // The largest device that fits in a size given all at once can be the one there is. Its
+        // size is rounded to whole points, so a point more or less on a side is no change.
+        if liveResize == nil, abs(size.width - current.width) < 1.5, abs(size.height - current.height) < 1.5 {
+            return current
+        }
         zoom = next
         userChangedPlacement()
-        return contentSize(for: layout(for: zoom))
+        return size
     }
 
     /// The zoom at which the window is as wide as `size`, and the one at which it is as high
