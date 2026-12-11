@@ -16,6 +16,8 @@ struct MenuBarView: View {
     @ObservedObject private var settings = AppSettings.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    /// closes the panel: it would otherwise stay open over the window a row brings up
+    @Environment(\.dismiss) private var dismiss
 
     /// fixed content for the picture in the README, otherwise the real devices
     struct Preview {
@@ -95,6 +97,7 @@ struct MenuBarView: View {
         VStack(spacing: 0) {
             MenuBarActionRow("Connect a Device …", systemImage: "plus.circle") { showGuide(.apple) }
             MenuBarActionRow("Edit Screenshot or Video …", systemImage: "wand.and.stars") {
+                dismiss()
                 // the open panel runs modally: let the click end first
                 DispatchQueue.main.async { model.openEditorPanel() }
             }
@@ -103,6 +106,7 @@ struct MenuBarView: View {
                 MenuBarMode.shared.windowWillOpen()
                 openSettings()
                 NSApp.activate(ignoringOtherApps: true)
+                dismiss()
             }
             Divider()
                 .padding(.horizontal, 8)
@@ -118,19 +122,29 @@ struct MenuBarView: View {
     private func action(for card: DeviceCard.Model) -> (() -> Void)? {
         guard preview == nil else { return {} }
         if let device = card.androidDevice {
-            return { model.openAndroidDevice(device) }
+            return { bringForward { model.openAndroidDevice(device) } }
         }
         if let device = card.cableDevice {
-            return { model.openCableDevice(device) }
+            return { bringForward { model.openCableDevice(device) } }
         }
         switch card.transport {
         case .wireless:
-            return card.state == .mirroring ? { model.showWirelessMirror() } : nil
+            return card.state == .mirroring ? { bringForward { model.showWirelessMirror() } } : nil
         case .android:
             return { showGuide(.android) }
         case .cable:
             return { showGuide(.apple) }
         }
+    }
+
+    /// Opening a device can end in an alert (USB debugging not allowed, no camera access) that
+    /// runs modally: the app comes to the front first, so the alert is not left behind the app
+    /// that was in front, and the click ends before the alert runs
+    private func bringForward(_ open: @escaping () -> Void) {
+        MenuBarMode.shared.windowWillOpen()
+        NSApp.activate(ignoringOtherApps: true)
+        dismiss()
+        DispatchQueue.main.async(execute: open)
     }
 
     private func showGuide(_ platform: ConnectGuide.Platform) {
@@ -142,6 +156,7 @@ struct MenuBarView: View {
         MenuBarMode.shared.windowWillOpen()
         openWindow(id: MirrorActApp.launcherID)
         NSApp.activate(ignoringOtherApps: true)
+        dismiss()
     }
 }
 

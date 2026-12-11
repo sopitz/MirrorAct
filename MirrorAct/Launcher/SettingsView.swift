@@ -87,6 +87,7 @@ private struct SettingsPageLayout: Layout {
 struct GeneralSettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var model = AppModel.shared
+    @ObservedObject private var menuBar = MenuBarMode.shared
     @State private var name = AppSettings.shared.receiverName
     @State private var pin = AppSettings.shared.pin
     @State private var height = AppSettings.shared.streamHeight
@@ -168,6 +169,15 @@ struct GeneralSettingsView: View {
                 Text("MirrorAct then starts without a window: the devices, the name and the code are in the menu bar. The Dock icon and the menus show only while one of its windows is open.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                // macOS 27 does not let a running app come back to the Dock
+                if !settings.menuBarMode && menuBar.switchRefused {
+                    HStack {
+                        Text("Takes effect after a restart.")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Restart Now") { AppSettings.relaunch() }
+                    }
+                }
             }
             Section("Window") {
                 Toggle("Show device frame", isOn: $settings.showFrame)

@@ -83,6 +83,8 @@ struct WindowScenes: Scene {
         // app, which the host shares its bundle identifier with. `.automatic` is what a scene
         // has without this modifier.
         .defaultLaunchBehavior(opensStartWindow ? .automatic : .suppressed)
+        // nor does it bring back a start window that was open when the app ended
+        .restorationBehavior(opensStartWindow ? .automatic : .disabled)
         .commands { MirrorCommands() }
 
         Settings {
