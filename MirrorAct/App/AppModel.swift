@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var receiverState: ReceiverState = .stopped
     @Published private(set) var activeWirelessClient: AirPlayReceiver.Client?
     @Published var pinRequested = false
+    /// The connect guide the menu bar asked for; the start window shows it and clears this
+    @Published var guideRequest: ConnectGuide.Platform?
 
     private var controllers: [String: MirrorWindowController] = [:] {
         didSet {
@@ -111,6 +113,12 @@ final class AppModel: ObservableObject {
 
     func disconnectWireless() {
         receiver.disconnect()
+    }
+
+    /// Brings the window of the wireless mirroring to the front, if there is one
+    func showWirelessMirror() {
+        guard let id = wirelessSession?.id else { return }
+        controllers[id]?.present()
     }
 
     private func wirelessClientConnected(_ client: AirPlayReceiver.Client) {
@@ -444,6 +452,9 @@ final class AppModel: ObservableObject {
 
     /// “Edit …”: one image, two images (Duo) or a video in the editor; more images are framed directly
     func openEditorPanel() {
+        // also from the menu bar, where another app is in front
+        MenuBarMode.shared.windowWillOpen()
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .heic, .movie]
         panel.allowsMultipleSelection = true

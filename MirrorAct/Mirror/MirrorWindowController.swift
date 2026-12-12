@@ -96,11 +96,17 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.async { self?.updatePlaceholder(state) }
         }.store(in: &cancellables)
         session.$deviceName.sink { [weak self] name in self?.window?.title = name }.store(in: &cancellables)
+        // the rail's control part changes the rail's height, and the window is never lower than the
+        // rail (the first value is the one the window is made with)
+        session.$controlState.removeDuplicates().dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.applyLayout() }
+        }.store(in: &cancellables)
         session.$controlState.removeDuplicates().sink { [weak self] state in
             DispatchQueue.main.async { self?.controlStateChanged(state) }
         }.store(in: &cancellables)
+        // "Latest" comes with the first saved file and makes the rail higher
         session.$lastExport.dropFirst().sink { [weak self] _ in
-            DispatchQueue.main.async { self?.layoutSubviews() }
+            DispatchQueue.main.async { self?.applyLayout() }
         }.store(in: &cancellables)
         settings.$showFrame.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.applyLayout() }
@@ -183,6 +189,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             window?.center()
             placed = true
         }
+        MenuBarMode.shared.windowWillOpen()
         window?.makeKeyAndOrderFront(nil)
         if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }
         NSApp.activate(ignoringOtherApps: true)
@@ -425,6 +432,12 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         let model = layout(for: zoom)
         frameView.layoutModel = model
+        // The rail may just have changed, with a setting or the session. Its hosting view takes
+        // that on when it is laid out; until then its fitting size is the one from before, also
+        // in this layout, which may be the answer to that very change. The view is marked here:
+        // macOS 26 marks it when the change is made, macOS 15 a pass of the run loop later.
+        railView.needsLayout = true
+        railView.layoutSubtreeIfNeeded()
         let size = contentSize(for: model)
         // top-left corner stays put
         let frame = NSRect(x: window.frame.minX, y: window.frame.maxY - size.height,

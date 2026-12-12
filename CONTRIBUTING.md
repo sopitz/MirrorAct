@@ -12,8 +12,9 @@ pull requests to `develop` (see [Branches and pull requests](#branches-and-pull-
 
 You need:
 
-- macOS 15 or later (tested on Apple silicon)
-- Xcode 16 or later
+- Xcode 26.4 or later: the code needs the macOS 26.4 SDK
+- macOS 26.2 or later (tested on Apple silicon), because Xcode 26.4 needs it; the app you build
+  still has macOS 15 as its minimum version
 - [Homebrew](https://brew.sh) packages:
 
 ```bash
@@ -61,7 +62,7 @@ for controlling an iPhone or iPad (`scripts/build-agent.sh`, see the
 | `MirrorAct/Editor` | editor, `DuoRenderer`, `VideoFramer` (AVVideoComposition + export) |
 | `MirrorAct/Intents` | App Intents for Shortcuts |
 | `MirrorAct/Launcher` | start window, settings |
-| `MirrorAct/Localization` | String Catalogs (English source, German translation), Info.plist and Siri phrases |
+| `MirrorAct/Localization` | String Catalogs (English source, German and Simplified Chinese translations), Info.plist and Siri phrases |
 | `Shared` | `DeviceProfiles.json` – the device shapes (notch, Dynamic Island, camera hole, corners, bezel, buttons, points, ppi; for a foldable also the inner screen, under `unfolded`) for all MirrorAct apps; bundled into the app as a resource; Swift tools compiled outside the app (e.g. with swiftc) can point `MIRRORACT_DEVICE_PROFILES` at it; other MirrorAct apps read the same file. `scripts/build.sh` checks it as strict JSON (no trailing commas), and the app stops at launch on unknown keys or inconsistent entries. A name in it that needs a translation gets a manual entry in `MirrorAct/Localization/Localizable.xcstrings`, because the compiler cannot extract it |
 | `Agent` | MirrorAct's additional commands for WebDriverAgent (fast touches), compiled in by `scripts/build-agent.sh` |
 | `MirrorActTests` | tests, run inside a debug build of the app (`scripts/test.sh`) |
@@ -249,19 +250,22 @@ builds into `~/Library/Caches/MirrorAct/DerivedData` (`MIRRORACT_DERIVED` choose
 folder), writes the whole output to `test.log` there and prints the failures, or the count of
 tests run. It hands every `TRACKING_*` variable on to the tests (see the tracking bench below).
 
-Running as the host, the app starts without the AirPlay receiver, USB and adb, keeps its settings
-apart from yours (domain `io.github.sopitz.MirrorAct.tests`, emptied when a run starts and when it
-ends; API keys under a keychain name of their own) and logs only to the system log. Two test runs
-at the same time share that domain and disturb each other: run one at a time.
+Running as the host, the app starts without its start window, the AirPlay receiver, USB and adb,
+keeps its settings apart from yours (domain `io.github.sopitz.MirrorAct.tests`, emptied when a run
+starts and when it ends; API keys under a keychain name of their own) and logs only to the system
+log. Two test runs at the same time share that domain and disturb each other: run one at a time.
 
 Some tests open real windows. `PresentationTests` presents a mirror window, activates the app and
 goes full screen; `StylePanelAppearanceTests` presents a mirror window and activates the app;
 `TextSettingsViewTests` shows the Text settings in a window and makes it key; `OnTopTests` presents
 a mirror window, activates the app, lets the window float above other windows and on every desktop,
 and goes full screen once. (`SettingsLayoutTests` and `ShowcaseTests` place their windows outside
-the screens; `AppleTranslationEngineTests` moves an almost transparent window, which takes no
-clicks and no keys, onto the screen for a moment.) To work on the Mac meanwhile, leave those four
-out: run the classes you need by name, or call xcodebuild as the script does, with `-skip-testing`:
+the screens, with one exception: `SettingsLayoutTests.testWindowChromeCoversTheRealSettingsWindow`
+opens the app's real Settings window for a moment, and AppKit saves that window's position and size
+in the preferences of the installed app. `AppleTranslationEngineTests` moves an almost transparent
+window, which takes no clicks and no keys, onto the screen for a moment.) To work on the Mac
+meanwhile, leave those four classes and that test out: run the classes you need by name, or call
+xcodebuild as the script does, with `-skip-testing`:
 
 ```bash
 caffeinate -d -i xcodebuild -project MirrorAct.xcodeproj -scheme MirrorAct -configuration Debug \
@@ -269,7 +273,8 @@ caffeinate -d -i xcodebuild -project MirrorAct.xcodeproj -scheme MirrorAct -conf
   -skip-testing:MirrorActTests/PresentationTests \
   -skip-testing:MirrorActTests/StylePanelAppearanceTests \
   -skip-testing:MirrorActTests/TextSettingsViewTests \
-  -skip-testing:MirrorActTests/OnTopTests test
+  -skip-testing:MirrorActTests/OnTopTests \
+  -skip-testing:MirrorActTests/SettingsLayoutTests/testWindowChromeCoversTheRealSettingsWindow test
 ```
 
 The suite needs the display awake: while it sleeps, the animations of those windows never end, each

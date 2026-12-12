@@ -51,6 +51,7 @@ enum Showcase {
 
         write(mirror(screen: screen, profile: profile, session: session, scale: scale), dir, "mirror.png")
         write(startWindow(scale: scale), dir, "start-window.png")
+        write(menuBar(scale: scale), dir, "menu-bar.png")
         if let editor = editor(screen: screen, model: model, scale: scale) { write(editor, dir, "editor.png") }
         write(framed(screen: screen, profile: profile), dir, "framed.png")
         Log.info("Showcase: \(dir.path) (live frame: \(live?.sink.latest != nil))")
@@ -90,19 +91,53 @@ enum Showcase {
         }
     }
 
-    /// Start window with sample devices
-    private static func startWindow(scale: CGFloat) -> CGImage? {
-        let preview = LauncherView.Preview(cards: [
+    /// The sample devices of the start window and the menu bar
+    private static var sampleCards: [DeviceCard.Model] {
+        [
             .init(id: "1", name: "iPhone 13 Pro", modelIdentifier: "iPhone14,2", status: String(localized: "Ready via cable"),
                   state: .ready, transport: .cable, cableDevice: nil),
             .init(id: "2", name: "iPhone 16 Pro", modelIdentifier: "iPhone17,1", status: String(localized: "Mirroring wirelessly"),
                   state: .mirroring, transport: .wireless, cableDevice: nil),
             .init(id: "3", name: "iPad Air", modelIdentifier: "iPad13,16", status: String(localized: "Cable not connected"),
                   state: .offline, transport: .cable, cableDevice: nil),
-        ], status: String(localized: "1 device via cable · mirroring wirelessly"), pin: "4826")
+        ]
+    }
+    private static let sampleStatus = String(localized: "1 device via cable · mirroring wirelessly")
+    private static let samplePin = "4826"
+
+    /// Start window with sample devices
+    private static func startWindow(scale: CGFloat) -> CGImage? {
+        let preview = LauncherView.Preview(cards: sampleCards, status: sampleStatus, pin: samplePin)
         let size = CGSize(width: 760, height: 520)
         guard let content = snapshot(LauncherView(preview: preview), size: size, scale: scale) else { return nil }
         return windowShot(content, size: size, title: nil, canvas: CGSize(width: 960, height: 700), scale: scale)
+    }
+
+    /// Menu bar mode: the panel of the menu bar icon with the sample devices, under the menu bar
+    private static func menuBar(scale: CGFloat) -> CGImage? {
+        let preview = MenuBarView.Preview(cards: sampleCards, status: sampleStatus, pin: samplePin)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        guard let panel = snapshot(MenuBarView(preview: preview)
+            .background(shape.fill(.regularMaterial))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+            .clipShape(shape), scale: scale),
+            let icon = snapshot(Image(systemName: "iphone").font(.system(size: 14)).foregroundStyle(.white)
+                .frame(width: 30, height: 22)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.22))),
+                                scale: scale) else { return nil }
+        let canvas = CGSize(width: 800, height: 520)
+        let barHeight: CGFloat = 28
+        let p = size(of: panel, scale), i = size(of: icon, scale)
+        // the panel hangs from the icon, its left edge a little left of the icon's
+        let panelRect = CGRect(x: (canvas.width - p.width) / 2, y: barHeight + 6, width: p.width, height: p.height)
+        let iconRect = CGRect(x: panelRect.minX + 8, y: (barHeight - i.height) / 2, width: i.width, height: i.height)
+        return compose(canvas, scale: scale) { ctx in
+            wallpaper(ctx, canvas)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.28))
+            ctx.fill(CGRect(x: 0, y: 0, width: canvas.width, height: barHeight))
+            draw(icon, in: iconRect, ctx, shadow: false, scale: scale)
+            draw(panel, in: panelRect, ctx, shadow: true, scale: scale)
+        }
     }
 
     /// Editor with a screenshot on a gradient
