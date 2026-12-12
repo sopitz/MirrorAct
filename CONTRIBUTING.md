@@ -47,6 +47,7 @@ for controlling an iPhone or iPad (`scripts/build-agent.sh`, see the
 
 | Folder | Content |
 |---|---|
+| `MirrorAct/App` | app start and scenes (`MirrorActApp`; the test host starts `TestHostApp`), `AppModel` (devices, AirPlay receiver, mirror windows), `AppSettings`, `MenuBarMode` (Dock or menu bar, and what to do when macOS refuses the switch), `FeatureGate`, `Showcase` and `RenderTest` |
 | `MirrorAct/AirPlay` | `airplay_bridge.c` – thin C layer over UxPlay's AirPlay library (Bonjour or UxPlay's own mDNS responder, heartbeat, restart; builds on macOS, Linux and Windows), `AirPlayReceiver` |
 | `AirPlayHelper` | `mirroract-airplay` – the same receiver as a separate program for other apps (frames over stdout, commands over stdin; protocol and build in [`AirPlayHelper/README.md`](AirPlayHelper/README.md)); built by `.github/workflows/airplay-helper.yml` for macOS, Windows and Linux |
 | `MirrorAct/Android` | `ADB` (adb, device list, Wi-Fi), `ScrcpyClient` (scrcpy protocol: video, audio, control sockets), `AndroidControl` (mouse and keyboard as scrcpy control messages) |
@@ -61,7 +62,7 @@ for controlling an iPhone or iPad (`scripts/build-agent.sh`, see the
 | `MirrorAct/Text/Core` | the part that uses Foundation alone (and CoreGraphics where it is available), so that other MirrorAct apps can use it: `TextLayout` (lines into paragraphs; leaves out the status bar and, for Translate, the icons of rows read as letters and the on-screen keyboard, keeps the title of a row apart from its summary by the brightness of their letters and the title of a bar apart from a row under it by their ground, marks lines that are cut off), `TextTracking` (the values the recognition, the tracker and the drawing exchange), `LumaImage` (thumbnails), `OverlayTracker` with `MotionEstimator`, `ReadingPlan` and `BlockPatch` (keeps translations on their text while the content moves, and decides what is read and what is sent for translation when), `YCbCrColor`, `LLMProvider`/`LLMWire`/`TranslationPrompt` (what is sent to a service and how its replies are read, without the network), `LanguageMatching` (the language of each text and of the screen, and when macOS may be asked for a language). Its rules are written in its comments, and a change to a rule is described there. Its tests are in `MirrorActTests/TextCore` (with a simulator of scrolling phone screens and a bench, `Tracking*.swift`) |
 | `MirrorAct/Editor` | editor, `DuoRenderer`, `VideoFramer` (AVVideoComposition + export) |
 | `MirrorAct/Intents` | App Intents for Shortcuts |
-| `MirrorAct/Launcher` | start window, settings |
+| `MirrorAct/Launcher` | start window, settings, the panel under the menu bar icon (`MenuBarView`) |
 | `MirrorAct/Localization` | String Catalogs (English source, German and Simplified Chinese translations), Info.plist and Siri phrases |
 | `Shared` | `DeviceProfiles.json` – the device shapes (notch, Dynamic Island, camera hole, corners, bezel, buttons, points, ppi; for a foldable also the inner screen, under `unfolded`) for all MirrorAct apps; bundled into the app as a resource; Swift tools compiled outside the app (e.g. with swiftc) can point `MIRRORACT_DEVICE_PROFILES` at it; other MirrorAct apps read the same file. `scripts/build.sh` checks it as strict JSON (no trailing commas), and the app stops at launch on unknown keys or inconsistent entries. A name in it that needs a translation gets a manual entry in `MirrorAct/Localization/Localizable.xcstrings`, because the compiler cannot extract it |
 | `Agent` | MirrorAct's additional commands for WebDriverAgent (fast touches), compiled in by `scripts/build-agent.sh` |
@@ -250,10 +251,11 @@ builds into `~/Library/Caches/MirrorAct/DerivedData` (`MIRRORACT_DERIVED` choose
 folder), writes the whole output to `test.log` there and prints the failures, or the count of
 tests run. It hands every `TRACKING_*` variable on to the tests (see the tracking bench below).
 
-Running as the host, the app starts without its start window, the AirPlay receiver, USB and adb,
-keeps its settings apart from yours (domain `io.github.sopitz.MirrorAct.tests`, emptied when a run
-starts and when it ends; API keys under a keychain name of their own) and logs only to the system
-log. Two test runs at the same time share that domain and disturb each other: run one at a time.
+Running as the host, the app starts without its start window and its menu bar icon, without the
+AirPlay receiver, USB and adb, keeps its settings apart from yours (domain
+`io.github.sopitz.MirrorAct.tests`, emptied when a run starts and when it ends; API keys under a
+keychain name of their own) and logs only to the system log. Two test runs at the same time share
+that domain and disturb each other: run one at a time.
 
 Some tests open real windows. `PresentationTests` presents a mirror window, activates the app and
 goes full screen; `StylePanelAppearanceTests` presents a mirror window and activates the app;
@@ -395,7 +397,8 @@ The pictures in `docs/` are drawn by the app itself from its real views, in a de
 (`scripts/build.sh --debug` installs it to `~/Applications/MirrorAct.app`):
 
 - `~/Applications/MirrorAct.app/Contents/MacOS/MirrorAct --showcase <folder>` writes `mirror.png`,
-  `start-window.png`, `editor.png` and `framed.png` with a test image on the device and quits;
+  `start-window.png`, `menu-bar.png`, `editor.png` and `framed.png` with a test image on the device
+  and quits;
 - while mirroring, the distributed notification `io.github.sopitz.MirrorAct.android-test` with
   `cmd=showcase device=<serial> path=<folder>` (posted as shown above) writes the same pictures
   from exactly that window, with the live mirrored frame on the device. (The notification

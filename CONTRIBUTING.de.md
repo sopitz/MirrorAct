@@ -47,6 +47,7 @@ eintragen. Dasselbe Team signiert den Agent für die Bedienung von iPhone und iP
 
 | Ordner | Inhalt |
 |---|---|
+| `MirrorAct/App` | App-Start und Szenen (`MirrorActApp`; der Test-Host startet `TestHostApp`), `AppModel` (Geräte, AirPlay-Empfänger, Spiegelfenster), `AppSettings`, `MenuBarMode` (Dock oder Menüleiste, und was geschieht, wenn macOS den Wechsel verweigert), `FeatureGate`, `Showcase` und `RenderTest` |
 | `MirrorAct/AirPlay` | `airplay_bridge.c` – dünne C-Schicht über UxPlays AirPlay-Bibliothek (Bonjour oder UxPlays eigener mDNS-Responder, Heartbeat, Neustart; baut auf macOS, Linux und Windows), `AirPlayReceiver` |
 | `AirPlayHelper` | `mirroract-airplay` – derselbe Empfänger als eigenes Programm für andere Apps (Rahmen über stdout, Befehle über stdin; Protokoll und Build in [`AirPlayHelper/README.md`](AirPlayHelper/README.md), Englisch); `.github/workflows/airplay-helper.yml` baut ihn für macOS, Windows und Linux |
 | `MirrorAct/Android` | `ADB` (adb, Geräteliste, WLAN), `ScrcpyClient` (scrcpy-Protokoll: Video-, Ton- und Steuer-Socket), `AndroidControl` (Maus und Tastatur als scrcpy-Steuernachrichten) |
@@ -61,7 +62,7 @@ eintragen. Dasselbe Team signiert den Agent für die Bedienung von iPhone und iP
 | `MirrorAct/Text/Core` | der Teil, der nur Foundation verwendet (und CoreGraphics, wo es das gibt), damit andere MirrorAct-Apps ihn verwenden können: `TextLayout` (Zeilen zu Absätzen; lässt die Statusleiste weg und, für «Übersetzen», die als Buchstaben gelesenen Symbole von Listeneinträgen und die Bildschirmtastatur, hält den Titel eines Eintrags an der Helligkeit der Buchstaben von seiner Zusammenfassung getrennt und den Titel einer Leiste an ihrem Grund von einer Zeile darunter, markiert abgeschnittene Zeilen), `TextTracking` (die Werte, die Texterkennung, Tracker und Zeichnen austauschen), `LumaImage` (Vorschaubilder), `OverlayTracker` mit `MotionEstimator`, `ReadingPlan` und `BlockPatch` (hält Übersetzungen auf ihrem Text, während sich der Inhalt bewegt, und entscheidet, was wann gelesen und was wann zum Übersetzen geschickt wird), `YCbCrColor`, `LLMProvider`/`LLMWire`/`TranslationPrompt` (was an einen Dienst geht und wie seine Antworten gelesen werden, ohne Netzwerk), `LanguageMatching` (die Sprache jedes Textes und des Bildschirms, und wann macOS nach einer Sprache gefragt werden darf). Seine Regeln stehen in seinen Kommentaren, und wer eine Regel ändert, beschreibt die Änderung dort. Die Tests liegen in `MirrorActTests/TextCore` (mit einem Simulator scrollender Telefonbildschirme und einem Prüfstand, `Tracking*.swift`) |
 | `MirrorAct/Editor` | Editor, `DuoRenderer`, `VideoFramer` (AVVideoComposition + Export) |
 | `MirrorAct/Intents` | App Intents für Kurzbefehle |
-| `MirrorAct/Launcher` | Startfenster, Einstellungen |
+| `MirrorAct/Launcher` | Startfenster, Einstellungen, Panel unter dem Symbol in der Menüleiste (`MenuBarView`) |
 | `MirrorAct/Localization` | String Catalogs (Englisch als Quelle, deutsche und vereinfachte chinesische Übersetzung), Info.plist und Siri-Phrasen |
 | `Shared` | `DeviceProfiles.json` – die Gerätebauformen (Notch, Dynamic Island, Kameraloch, Ecken, Rand, Tasten, Punkte, ppi; bei einem faltbaren Gerät auch der innere Bildschirm, unter `unfolded`) für alle MirrorAct-Apps; als Ressource in die App gebündelt; ausserhalb der App kompilierte Swift-Werkzeuge (z. B. mit swiftc) können mit `MIRRORACT_DEVICE_PROFILES` darauf zeigen; andere MirrorAct-Apps lesen dieselbe Datei. `scripts/build.sh` prüft sie als striktes JSON (keine Kommas am Ende), und die App bricht beim Start bei unbekannten Schlüsseln oder widersprüchlichen Einträgen ab. Ein Name darin, der eine Übersetzung braucht, bekommt einen manuellen Eintrag in `MirrorAct/Localization/Localizable.xcstrings`, weil der Compiler ihn nicht extrahieren kann |
 | `Agent` | MirrorActs Zusatzbefehle für WebDriverAgent (schnelle Berührungen), von `scripts/build-agent.sh` mitkompiliert |
@@ -275,11 +276,11 @@ anderen Ordner), schreibt die ganze Ausgabe dort nach `test.log` und zeigt die F
 Zahl der ausgeführten Tests. Jede `TRACKING_*`-Variable gibt es an die Tests weiter (siehe den
 Prüfstand unten).
 
-Als Host startet die App ohne ihr Startfenster, ohne AirPlay-Empfänger, USB und adb, hält ihre
-Einstellungen von den eigenen getrennt (Domain `io.github.sopitz.MirrorAct.tests`, geleert, wenn
-ein Lauf beginnt und wenn er endet; API-Schlüssel unter einem eigenen Namen im Schlüsselbund) und
-schreibt nur ins Systemlog. Zwei Testläufe gleichzeitig teilen diese Domain und stören einander:
-immer nur einen laufen lassen.
+Als Host startet die App ohne ihr Startfenster und ihr Symbol in der Menüleiste, ohne
+AirPlay-Empfänger, USB und adb, hält ihre Einstellungen von den eigenen getrennt (Domain
+`io.github.sopitz.MirrorAct.tests`, geleert, wenn ein Lauf beginnt und wenn er endet; API-Schlüssel
+unter einem eigenen Namen im Schlüsselbund) und schreibt nur ins Systemlog. Zwei Testläufe
+gleichzeitig teilen diese Domain und stören einander: immer nur einen laufen lassen.
 
 Einige Tests öffnen echte Fenster. `PresentationTests` zeigt ein Spiegelfenster, holt die App nach
 vorn und geht ins Vollbild; `StylePanelAppearanceTests` zeigt ein Spiegelfenster und holt die App
@@ -429,8 +430,8 @@ Die Bilder in `docs/` zeichnet die App selbst aus ihren echten Ansichten, im Deb
 (`scripts/build.sh --debug` installiert ihn nach `~/Applications/MirrorAct.app`):
 
 - `~/Applications/MirrorAct.app/Contents/MacOS/MirrorAct --showcase <ordner>` schreibt
-  `mirror.png`, `start-window.png`, `editor.png` und `framed.png` mit einem Testbild auf dem Gerät
-  und beendet sich;
+  `mirror.png`, `start-window.png`, `menu-bar.png`, `editor.png` und `framed.png` mit einem
+  Testbild auf dem Gerät und beendet sich;
 - beim Spiegeln schreibt die Distributed Notification `io.github.sopitz.MirrorAct.android-test` mit
   `cmd=showcase device=<serial> path=<ordner>` (gesendet wie oben gezeigt) dieselben Bilder aus
   genau diesem Fenster, mit dem live gespiegelten Bild auf dem Gerät. (Die Notification
