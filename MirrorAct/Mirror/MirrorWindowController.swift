@@ -189,6 +189,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate {
             window?.center()
             placed = true
         }
+        MenuBarMode.shared.windowWillOpen()
         window?.makeKeyAndOrderFront(nil)
         if frameView.acceptsFirstResponder { window?.makeFirstResponder(frameView) }
         NSApp.activate(ignoringOtherApps: true)

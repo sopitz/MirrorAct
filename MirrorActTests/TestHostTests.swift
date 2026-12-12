@@ -19,6 +19,12 @@ final class TestHostTests: XCTestCase {
         XCTAssertTrue(startWindows.isEmpty, "the start window is open: \(describe(startWindows))")
     }
 
+    /// The host has no menu bar icon, not even a hidden one: AppKit would store whether it shows
+    /// in the preferences of the installed app
+    func testTheHostHasNoMenuBarIcon() {
+        XCTAssertTrue(MirrorActLaunch.startedTestHost)
+    }
+
     /// The windows SwiftUI made for the scene of the start window, shown or not. It gives such a
     /// window the scene's id as its identifier and as the name its frame is saved under.
     private var startWindows: [NSWindow] {
