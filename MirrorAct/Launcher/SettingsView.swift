@@ -87,6 +87,7 @@ private struct SettingsPageLayout: Layout {
 struct GeneralSettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var model = AppModel.shared
+    @ObservedObject private var menuBar = MenuBarMode.shared
     @State private var name = AppSettings.shared.receiverName
     @State private var pin = AppSettings.shared.pin
     @State private var height = AppSettings.shared.streamHeight
@@ -155,6 +156,32 @@ struct GeneralSettingsView: View {
                     }
                 }
                 if languageChanged {
+                    HStack {
+                        Text("Takes effect after a restart.")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Restart Now") { AppSettings.relaunch() }
+                    }
+                }
+            }
+            Section("Menu bar") {
+                Toggle("Show in the menu bar instead of the Dock", isOn: $settings.menuBarMode)
+                Text("MirrorAct then starts without a window and without a Dock icon: the devices, the name and the code are in the menu bar.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Show the Dock icon while a window is open", isOn: $settings.menuBarDockIcon)
+                    .disabled(!settings.menuBarMode)
+                Group {
+                    if settings.menuBarMode && settings.menuBarDockIcon && menuBar.switchRefused {
+                        Text("This version of macOS doesn’t allow it: once MirrorAct has left the Dock, it can’t come back while it runs.")
+                    } else {
+                        Text("Brings back ⌘-Tab and the menus for the mirror windows.")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                // macOS 27 does not let a running app come back to the Dock
+                if !settings.menuBarMode && menuBar.switchRefused {
                     HStack {
                         Text("Takes effect after a restart.")
                             .foregroundStyle(.secondary)

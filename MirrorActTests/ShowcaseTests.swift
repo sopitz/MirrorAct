@@ -145,6 +145,7 @@ final class ShowcaseTests: XCTestCase {
             Showcase.export(to: dir, session: session, scale: scale)
             for (name, points) in [("mirror", CGSize(width: 1400, height: 900)),
                                    ("start-window", CGSize(width: 960, height: 700)),
+                                   ("menu-bar", CGSize(width: 800, height: 520)),
                                    ("editor", CGSize(width: 1320, height: 900))] {
                 let file = dir.appendingPathComponent("\(name).png")
                 let source = try XCTUnwrap(CGImageSourceCreateWithURL(file as CFURL, nil), "\(name) at \(scale)x")
