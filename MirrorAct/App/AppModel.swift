@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var receiverState: ReceiverState = .stopped
     @Published private(set) var activeWirelessClient: AirPlayReceiver.Client?
     @Published var pinRequested = false
+    /// The connect guide the menu bar asked for; the start window shows it and clears this
+    @Published var guideRequest: ConnectGuide.Platform?
 
     private var controllers: [String: MirrorWindowController] = [:] {
         didSet {
@@ -113,6 +115,12 @@ final class AppModel: ObservableObject {
         receiver.disconnect()
     }
 
+    /// Brings the window of the wireless mirroring to the front, if there is one
+    func showWirelessMirror() {
+        guard let id = wirelessSession?.id else { return }
+        controllers[id]?.present()
+    }
+
     private func wirelessClientConnected(_ client: AirPlayReceiver.Client) {
         settings.remember(.init(key: client.deviceID, transport: .wireless, name: client.name,
                                 modelIdentifier: client.model, lastSeen: Date()))
@@ -120,6 +128,7 @@ final class AppModel: ObservableObject {
         pinRequested = false
 
         if let session = wirelessSession, let controller = controllers[session.id] {
+            session.placementKey = Self.wirelessPlacementKey(client)
             session.deviceName = client.name
             session.modelIdentifier = client.model
             session.state = .connecting
@@ -131,6 +140,7 @@ final class AppModel: ObservableObject {
 
         let session = MirrorSession(id: "airplay", kind: .wireless, deviceName: client.name,
                                     modelIdentifier: client.model, muted: !settings.playAudio)
+        session.placementKey = Self.wirelessPlacementKey(client)
         session.audioSampleRate = AACAudioPlayer.Format.airPlay.sampleRate
         session.onMuteChange = { [weak self] muted in self?.receiver.audio.muted = muted }
         session.onClose = { [weak self, weak session] in
@@ -148,6 +158,11 @@ final class AppModel: ObservableObject {
         let controller = MirrorWindowController(session: session)
         controllers[session.id] = controller
         controller.present()
+    }
+
+    /// One window serves every device that connects wirelessly; each has its own size and place
+    private static func wirelessPlacementKey(_ client: AirPlayReceiver.Client) -> String {
+        "airplay:\(client.deviceID)"
     }
 
     private func wirelessDisconnected() {
@@ -482,6 +497,9 @@ final class AppModel: ObservableObject {
 
     /// “Edit …”: one image, two images (Duo) or a video in the editor; more images are framed directly
     func openEditorPanel() {
+        // also from the menu bar, where another app is in front
+        MenuBarMode.shared.windowWillOpen()
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .heic, .movie]
         panel.allowsMultipleSelection = true

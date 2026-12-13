@@ -47,6 +47,7 @@ eintragen. Dasselbe Team signiert den Agent für die Bedienung von iPhone und iP
 
 | Ordner | Inhalt |
 |---|---|
+| `MirrorAct/App` | App-Start und Szenen (`MirrorActApp`; der Test-Host startet `TestHostApp`), `AppModel` (Geräte, AirPlay-Empfänger, Spiegelfenster), `AppSettings`, `MenuBarMode` (Dock oder Menüleiste, und was geschieht, wenn macOS den Wechsel verweigert), `FeatureGate`, `Showcase` und `RenderTest` |
 | `MirrorAct/AirPlay` | `airplay_bridge.c` – dünne C-Schicht über UxPlays AirPlay-Bibliothek (Bonjour oder UxPlays eigener mDNS-Responder, Heartbeat, Neustart; baut auf macOS, Linux und Windows), `AirPlayReceiver` |
 | `AirPlayHelper` | `mirroract-airplay` – derselbe Empfänger als eigenes Programm für andere Apps (Rahmen über stdout, Befehle über stdin; Protokoll und Build in [`AirPlayHelper/README.md`](AirPlayHelper/README.md), Englisch); `.github/workflows/airplay-helper.yml` baut ihn für macOS, Windows und Linux |
 | `MirrorAct/Android` | `ADB` (adb, Geräteliste, WLAN), `ScrcpyClient` (scrcpy-Protokoll: Video-, Ton- und Steuer-Socket), `AndroidControl` (Maus und Tastatur als scrcpy-Steuernachrichten) |
@@ -54,7 +55,7 @@ eintragen. Dasselbe Team signiert den Agent für die Bedienung von iPhone und iP
 | `MirrorAct/Video` | `AnnexBDecoder` (H.264/HEVC → VideoToolbox), `FrameSink` / `VideoDisplayView` (AVSampleBufferDisplayLayer) |
 | `MirrorAct/USB` | Geräte finden und Bild abgreifen (`AVCaptureDevice`, `.muxed`) |
 | `MirrorAct/Frame` | Geräteprofile (`DeviceProfile` liest `Shared/DeviceProfiles.json`), Rahmengeometrie, `FrameStyle`, `SceneRenderer` (Core Image; gemeinsam für Screenshots, Aufnahmen und Editor) |
-| `MirrorAct/Mirror` | Spiegelfenster, Werkzeugleiste, Stil-Panel, Präsentieren, `DeviceControl` (Schnittstelle zum Bedienen eines Geräts) |
+| `MirrorAct/Mirror` | Spiegelfenster (`ResizeRing`: der Streifen am Umriss des Geräts, der seine Grösse ändert; `WindowPlacement`: wo das Fenster jedes Geräts gelassen wurde), Werkzeugleiste, Stil-Panel, Präsentieren, `DeviceControl` (Schnittstelle zum Bedienen eines Geräts) |
 | `MirrorAct/Control` | Bedienung von iPhone/iPad: `IOSControl` (Gesten, Tastatur, Start des Agents über `xcodebuild`), `AgentRunners` (laufende Agents, einige Minuten gehalten, beim Ende einer kabellosen Verbindung gestoppt), `AgentConnection` (HTTP zu WebDriverAgent), `USBMux` (usbmuxd) |
 | `MirrorAct/Recording` | `MirrorRecorder` (AVAssetWriter, Host-Zeit, variable Bildrate) |
 | `MirrorAct/Text` | Text auf dem Bildschirm: `TextRecognizer` (Vision; `LeadingMark` lässt ein Symbol weg, das als Zeichen vor einer Zeile gelesen wurde, `LineTone` misst, wie hell und wie farbig die Buchstaben einer Zeile sind), `FramePixels` (Vorschaubilder und Farben direkt aus dem Bild), `ScreenTranslator` (ein `FrameProcessor` im `FrameSink`: liest, übersetzt und zeichnet neben den Bildern her), `TranslationCompositor` mit `BlockPlacement`, `BlockTextMask` und `ChromaPlane` (zeichnet die Übersetzungen in eine Kopie des Bildes, in dessen eigenem Pixelformat und in der Grösse des ursprünglichen Textes), `TranslationEngine` (die Schnittstelle, die jeder Übersetzer erfüllt), `TranslationEngines` (wählt, was laut Einstellungen übersetzt), `AppleTranslationEngine` (Apples Translation-Framework; ordnet die Texte mit `LanguageMatching` nach Sprachen und sendet die kurzen Beschriftungen eines Bildschirms zusammen, `AppleTranslationJoining`; die Sitzungen leben in einem unsichtbaren Hilfsfenster, `AppleTranslationHost`), `LLMTranslationEngine` (Sprachmodell-Dienste mit dem Schlüssel des Nutzers aus `KeychainStore`) |
@@ -62,7 +63,7 @@ eintragen. Dasselbe Team signiert den Agent für die Bedienung von iPhone und iP
 | `MirrorAct/Editor` | Editor, `DuoRenderer`, `VideoFramer` (AVVideoComposition + Export) |
 | `MirrorAct/Remote` | die Fernsteuerungs-API (experimentell): `RemoteServer` (die Seite der App, auf dem Main Actor) betreibt `RemoteHTTPServer` (`NWListener`, HTTP/1.1 mit Keep-Alive und Grenzen; `RemoteHTTP` liest und schreibt die Nachrichten) und `RemoteAPI` (wer fragen darf: `RemoteAccess` prüft das Token in konstanter Zeit und weist Webseiten und Browser an ihren Headern `Origin` und `Sec-Fetch-*` ab, `RemoteLoginThrottle` weist nach zehn falschen Tokens die Anfragen einer Adresse ohne das richtige Token ab (das richtige Token kommt immer durch), `RemoteRefusalLog` begrenzt die Log-Zeilen abgewiesener Anfragen; danach `RemoteREST` für `/v1` und `RemoteMCP` für `/mcp`, Streamable HTTP ohne Sitzungen). `RemoteToolCatalog` nennt die Werkzeuge, ihre JSON-Schemas und Routen für beide; `RemoteTool` ist alles, was Server und Werkzeugkasten teilen. `DeviceToolbox` führt die Werkzeuge über `RemoteDeviceHost` (`AppDeviceHost` ist die App) auf den gespiegelten Geräten aus, mit `RemoteArguments`, `RemoteScreenSpace` (Positionen), `RemoteScreen` (Warten auf ein ruhiges Bild, Kodieren) und `RemoteUITree` (die Quelle von WebDriverAgent, der Dump von uiautomator). `RemoteAPIController` betreibt den Server so, wie die Einstellungen es sagen, hält das Token (`RemoteToken`, `RemoteTokenStore` im Schlüsselbund) und sagt den Spiegelfenstern, welches Gerät ein Programm bedient |
 | `MirrorAct/Intents` | App Intents für Kurzbefehle |
-| `MirrorAct/Launcher` | Startfenster, Einstellungen (der Tab «Fernsteuerung» ist `RemoteSettingsView`) |
+| `MirrorAct/Launcher` | Startfenster, Einstellungen (der Tab «Fernsteuerung» ist `RemoteSettingsView`), Panel unter dem Symbol in der Menüleiste (`MenuBarView`) |
 | `MirrorAct/Localization` | String Catalogs (Englisch als Quelle, deutsche und vereinfachte chinesische Übersetzung), Info.plist und Siri-Phrasen |
 | `Shared` | `DeviceProfiles.json` – die Gerätebauformen (Notch, Dynamic Island, Kameraloch, Ecken, Rand, Tasten, Punkte, ppi; bei einem faltbaren Gerät auch der innere Bildschirm, unter `unfolded`) für alle MirrorAct-Apps; als Ressource in die App gebündelt; ausserhalb der App kompilierte Swift-Werkzeuge (z. B. mit swiftc) können mit `MIRRORACT_DEVICE_PROFILES` darauf zeigen; andere MirrorAct-Apps lesen dieselbe Datei. `scripts/build.sh` prüft sie als striktes JSON (keine Kommas am Ende), und die App bricht beim Start bei unbekannten Schlüsseln oder widersprüchlichen Einträgen ab. Ein Name darin, der eine Übersetzung braucht, bekommt einen manuellen Eintrag in `MirrorAct/Localization/Localizable.xcstrings`, weil der Compiler ihn nicht extrahieren kann |
 | `Agent` | MirrorActs Zusatzbefehle für WebDriverAgent (schnelle Berührungen), von `scripts/build-agent.sh` mitkompiliert |
@@ -305,12 +306,12 @@ anderen Ordner), schreibt die ganze Ausgabe dort nach `test.log` und zeigt die F
 Zahl der ausgeführten Tests. Jede `TRACKING_*`-Variable gibt es an die Tests weiter (siehe den
 Prüfstand unten).
 
-Als Host startet die App ohne ihr Startfenster, ohne AirPlay-Empfänger, USB und adb, betreibt die
-Fernsteuerungs-API nicht, hält ihre Einstellungen von den eigenen getrennt (Domain
-`io.github.sopitz.MirrorAct.tests`, geleert, wenn ein Lauf beginnt und wenn er endet; API-Schlüssel
-und das Token der Fernsteuerungs-API unter eigenen Namen im Schlüsselbund) und schreibt nur ins
-Systemlog. Zwei Testläufe gleichzeitig teilen diese Domain und stören einander:
-immer nur einen laufen lassen.
+Als Host startet die App ohne ihr Startfenster und ihr Symbol in der Menüleiste, ohne
+AirPlay-Empfänger, USB und adb, betreibt die Fernsteuerungs-API nicht, hält ihre Einstellungen von
+den eigenen getrennt (Domain `io.github.sopitz.MirrorAct.tests`, geleert, wenn ein Lauf beginnt und
+wenn er endet; API-Schlüssel und das Token der Fernsteuerungs-API unter eigenen Namen im
+Schlüsselbund) und schreibt nur ins Systemlog. Zwei Testläufe gleichzeitig teilen diese Domain und
+stören einander: immer nur einen laufen lassen.
 
 Einige Tests öffnen echte Fenster. `PresentationTests` zeigt ein Spiegelfenster, holt die App nach
 vorn und geht ins Vollbild; `StylePanelAppearanceTests` zeigt ein Spiegelfenster und holt die App
@@ -473,9 +474,9 @@ Die Bilder in `docs/` zeichnet die App selbst aus ihren echten Ansichten, im Deb
 (`scripts/build.sh --debug` installiert ihn nach `~/Applications/MirrorAct.app`):
 
 - `~/Applications/MirrorAct.app/Contents/MacOS/MirrorAct --showcase <ordner>` schreibt
-  `mirror.png`, `start-window.png`, `editor.png` und `framed.png` mit einem Testbild auf dem Gerät,
-  dazu `remote-settings.png` (Einstellungen → Fernsteuerung mit eingeschalteter API und einem
-  erfundenen Token, nie einem echten), und beendet sich;
+  `mirror.png`, `start-window.png`, `menu-bar.png`, `editor.png` und `framed.png` mit einem
+  Testbild auf dem Gerät, dazu `remote-settings.png` (Einstellungen → Fernsteuerung mit
+  eingeschalteter API und einem erfundenen Token, nie einem echten), und beendet sich;
 - beim Spiegeln schreibt die Distributed Notification `io.github.sopitz.MirrorAct.android-test` mit
   `cmd=showcase device=<serial> path=<ordner>` (gesendet wie oben gezeigt) dieselben Bilder aus
   genau diesem Fenster, mit dem live gespiegelten Bild auf dem Gerät. (Die Notification

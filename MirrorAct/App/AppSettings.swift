@@ -52,6 +52,10 @@ final class AppSettings: ObservableObject {
     @Published var alwaysShowTools: Bool { didSet { defaults.set(alwaysShowTools, forKey: "alwaysShowTools") } }
     /// Start iPhone/iPad control right away on connect (otherwise only via “Control”)
     @Published var autoStartControl: Bool { didSet { defaults.set(autoStartControl, forKey: "autoStartControl") } }
+    /// Lives in the menu bar instead of the Dock, without a start window at launch (`MenuBarMode`)
+    @Published var menuBarMode: Bool { didSet { defaults.set(menuBarMode, forKey: "menuBarMode") } }
+    /// In menu bar mode: the Dock icon and the menus while one of the app's windows is open
+    @Published var menuBarDockIcon: Bool { didSet { defaults.set(menuBarDockIcon, forKey: "menuBarDockIcon") } }
     /// Functions that are still being tried out (`FeatureGate`): off, the app shows none of them
     @Published var experimentalFeatures: Bool {
         didSet { defaults.set(experimentalFeatures, forKey: "experimentalFeatures") }
@@ -117,6 +121,8 @@ final class AppSettings: ObservableObject {
             "recordWithFrame": false,
             "alwaysShowTools": false,
             "autoStartControl": true,
+            "menuBarMode": false,
+            "menuBarDockIcon": false,
             "experimentalFeatures": false,
             "remoteAPIEnabled": false,
             "remoteAPIPort": Self.defaultRemoteAPIPort,
@@ -137,6 +143,8 @@ final class AppSettings: ObservableObject {
         recordWithFrame = defaults.bool(forKey: "recordWithFrame")
         alwaysShowTools = defaults.bool(forKey: "alwaysShowTools")
         autoStartControl = defaults.bool(forKey: "autoStartControl")
+        menuBarMode = defaults.bool(forKey: "menuBarMode")
+        menuBarDockIcon = defaults.bool(forKey: "menuBarDockIcon")
         experimentalFeatures = defaults.bool(forKey: "experimentalFeatures")
         remoteAPIEnabled = defaults.bool(forKey: "remoteAPIEnabled")
         remoteAPIPort = defaults.integer(forKey: "remoteAPIPort")
@@ -175,6 +183,10 @@ final class AppSettings: ObservableObject {
         if let data = defaults.data(forKey: "knownDevices"),
            let list = try? JSONDecoder().decode([KnownDevice].self, from: data) {
             knownDevices = list
+        }
+        if let data = defaults.data(forKey: "windowPlacements"),
+           let list = try? JSONDecoder().decode([StoredPlacement].self, from: data) {
+            windowPlacements = list
         }
     }
 
@@ -276,5 +288,33 @@ final class AppSettings: ObservableObject {
     /// Model identifier for a device name, learned via AirPlay (USB provides none).
     func modelIdentifier(forDeviceNamed name: String) -> String? {
         knownDevices.first { $0.name == name && $0.modelIdentifier != nil }?.modelIdentifier
+    }
+
+    // MARK: Mirror windows
+
+    /// Where a device's mirror window was left, under the device's `MirrorSession.placementKey`
+    private struct StoredPlacement: Codable {
+        var key: String
+        var placement: WindowPlacement
+    }
+
+    /// as many devices as the app keeps a window's place for
+    static let windowPlacementLimit = 24
+
+    /// the one of the device mirrored most recently first
+    private var windowPlacements: [StoredPlacement] = []
+
+    func windowPlacement(for key: String) -> WindowPlacement? {
+        windowPlacements.first { $0.key == key }?.placement
+    }
+
+    func rememberWindowPlacement(_ placement: WindowPlacement, for key: String) {
+        if let first = windowPlacements.first, first.key == key, first.placement == placement { return }
+        var list = windowPlacements.filter { $0.key != key }
+        list.insert(StoredPlacement(key: key, placement: placement), at: 0)
+        windowPlacements = Array(list.prefix(Self.windowPlacementLimit))
+        if let data = try? JSONEncoder().encode(windowPlacements) {
+            defaults.set(data, forKey: "windowPlacements")
+        }
     }
 }

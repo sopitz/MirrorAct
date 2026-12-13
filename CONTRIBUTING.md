@@ -47,6 +47,7 @@ for controlling an iPhone or iPad (`scripts/build-agent.sh`, see the
 
 | Folder | Content |
 |---|---|
+| `MirrorAct/App` | app start and scenes (`MirrorActApp`; the test host starts `TestHostApp`), `AppModel` (devices, AirPlay receiver, mirror windows), `AppSettings`, `MenuBarMode` (Dock or menu bar, and what to do when macOS refuses the switch), `FeatureGate`, `Showcase` and `RenderTest` |
 | `MirrorAct/AirPlay` | `airplay_bridge.c` – thin C layer over UxPlay's AirPlay library (Bonjour or UxPlay's own mDNS responder, heartbeat, restart; builds on macOS, Linux and Windows), `AirPlayReceiver` |
 | `AirPlayHelper` | `mirroract-airplay` – the same receiver as a separate program for other apps (frames over stdout, commands over stdin; protocol and build in [`AirPlayHelper/README.md`](AirPlayHelper/README.md)); built by `.github/workflows/airplay-helper.yml` for macOS, Windows and Linux |
 | `MirrorAct/Android` | `ADB` (adb, device list, Wi-Fi), `ScrcpyClient` (scrcpy protocol: video, audio, control sockets), `AndroidControl` (mouse and keyboard as scrcpy control messages) |
@@ -54,7 +55,7 @@ for controlling an iPhone or iPad (`scripts/build-agent.sh`, see the
 | `MirrorAct/Video` | `AnnexBDecoder` (H.264/HEVC → VideoToolbox), `FrameSink` / `VideoDisplayView` (AVSampleBufferDisplayLayer) |
 | `MirrorAct/USB` | device discovery and capture (`AVCaptureDevice`, `.muxed`) |
 | `MirrorAct/Frame` | device profiles (`DeviceProfile` reads `Shared/DeviceProfiles.json`), frame geometry, `FrameStyle`, `SceneRenderer` (Core Image; shared by screenshots, recordings and the editor) |
-| `MirrorAct/Mirror` | mirror window, tool rail, style panel, presentation, `DeviceControl` (interface for controlling a device) |
+| `MirrorAct/Mirror` | mirror window (`ResizeRing`: the strip along the device's outline that resizes it; `WindowPlacement`: where each device's window was left), tool rail, style panel, presentation, `DeviceControl` (interface for controlling a device) |
 | `MirrorAct/Control` | iPhone/iPad control: `IOSControl` (gestures, keyboard, start of the agent via `xcodebuild`), `AgentRunners` (running agents, kept for a few minutes, stopped when a wireless connection ends), `AgentConnection` (HTTP to WebDriverAgent), `USBMux` (usbmuxd) |
 | `MirrorAct/Recording` | `MirrorRecorder` (AVAssetWriter, host time, variable frame rate) |
 | `MirrorAct/Text` | text on the screen: `TextRecognizer` (Vision; `LeadingMark` leaves out an icon read as a character in front of a line, `LineTone` measures how bright and how colored the letters of a line are), `FramePixels` (thumbnails and colors straight from the frame), `ScreenTranslator` (a `FrameProcessor` in the `FrameSink`: reads, translates and draws beside the frames), `TranslationCompositor` with `BlockPlacement`, `BlockTextMask` and `ChromaPlane` (draws the translations into a copy of the frame, in its own pixel format and in the size of the original text), `TranslationEngine` (the interface every engine implements), `TranslationEngines` (picks the engine the settings name), `AppleTranslationEngine` (Apple's Translation framework; sorts the texts by language with `LanguageMatching` and sends the short labels of a screen together, `AppleTranslationJoining`; its sessions live in a hidden host window, `AppleTranslationHost`), `LLMTranslationEngine` (language model services with the user's key from `KeychainStore`) |
@@ -62,7 +63,7 @@ for controlling an iPhone or iPad (`scripts/build-agent.sh`, see the
 | `MirrorAct/Editor` | editor, `DuoRenderer`, `VideoFramer` (AVVideoComposition + export) |
 | `MirrorAct/Remote` | the remote API (experimental): `RemoteServer` (the app's side, on the main actor) runs `RemoteHTTPServer` (`NWListener`, HTTP/1.1 with keep-alive and limits; `RemoteHTTP` parses and writes the messages) and `RemoteAPI` (who may ask: `RemoteAccess` checks the token in constant time and refuses web pages and browsers by their `Origin` and `Sec-Fetch-*` headers, `RemoteLoginThrottle` refuses requests without the right token from an address after ten wrong ones (the right token always passes), `RemoteRefusalLog` keeps refusals from flooding the log; then `RemoteREST` for `/v1` and `RemoteMCP` for `/mcp`, Streamable HTTP without sessions). `RemoteToolCatalog` names the tools, their JSON schemas and routes for both; `RemoteTool` is all that the server and the toolbox share. `DeviceToolbox` carries the tools out on the mirrored devices through `RemoteDeviceHost` (`AppDeviceHost` is the app), with `RemoteArguments`, `RemoteScreenSpace` (positions), `RemoteScreen` (waiting for a settled picture, encoding) and `RemoteUITree` (WebDriverAgent's source, uiautomator's dump). `RemoteAPIController` runs the server as the settings say, keeps the token (`RemoteToken`, `RemoteTokenStore` in the keychain) and tells the mirror windows which device a program acts on |
 | `MirrorAct/Intents` | App Intents for Shortcuts |
-| `MirrorAct/Launcher` | start window, settings (the Remote tab is `RemoteSettingsView`) |
+| `MirrorAct/Launcher` | start window, settings (the Remote tab is `RemoteSettingsView`), the panel under the menu bar icon (`MenuBarView`) |
 | `MirrorAct/Localization` | String Catalogs (English source, German and Simplified Chinese translations), Info.plist and Siri phrases |
 | `Shared` | `DeviceProfiles.json` – the device shapes (notch, Dynamic Island, camera hole, corners, bezel, buttons, points, ppi; for a foldable also the inner screen, under `unfolded`) for all MirrorAct apps; bundled into the app as a resource; Swift tools compiled outside the app (e.g. with swiftc) can point `MIRRORACT_DEVICE_PROFILES` at it; other MirrorAct apps read the same file. `scripts/build.sh` checks it as strict JSON (no trailing commas), and the app stops at launch on unknown keys or inconsistent entries. A name in it that needs a translation gets a manual entry in `MirrorAct/Localization/Localizable.xcstrings`, because the compiler cannot extract it |
 | `Agent` | MirrorAct's additional commands for WebDriverAgent (fast touches), compiled in by `scripts/build-agent.sh` |
@@ -278,10 +279,11 @@ builds into `~/Library/Caches/MirrorAct/DerivedData` (`MIRRORACT_DERIVED` choose
 folder), writes the whole output to `test.log` there and prints the failures, or the count of
 tests run. It hands every `TRACKING_*` variable on to the tests (see the tracking bench below).
 
-Running as the host, the app starts without its start window, the AirPlay receiver, USB and adb,
-does not run the remote API, keeps its settings apart from yours (domain
-`io.github.sopitz.MirrorAct.tests`, emptied when a run starts and when it ends; API keys and the
-token of the remote API under keychain names of their own) and logs only to the system log. Two test runs at the same time share that domain and disturb each other: run one at a time.
+Running as the host, the app starts without its start window and its menu bar icon, without the
+AirPlay receiver, USB and adb, does not run the remote API, keeps its settings apart from yours
+(domain `io.github.sopitz.MirrorAct.tests`, emptied when a run starts and when it ends; API keys
+and the token of the remote API under keychain names of their own) and logs only to the system
+log. Two test runs at the same time share that domain and disturb each other: run one at a time.
 
 Some tests open real windows. `PresentationTests` presents a mirror window, activates the app and
 goes full screen; `StylePanelAppearanceTests` presents a mirror window and activates the app;
@@ -434,9 +436,9 @@ The pictures in `docs/` are drawn by the app itself from its real views, in a de
 (`scripts/build.sh --debug` installs it to `~/Applications/MirrorAct.app`):
 
 - `~/Applications/MirrorAct.app/Contents/MacOS/MirrorAct --showcase <folder>` writes `mirror.png`,
-  `start-window.png`, `editor.png` and `framed.png` with a test image on the device, and
-  `remote-settings.png` (Settings → Remote with the API on and a made-up token, never a real one),
-  and quits;
+  `start-window.png`, `menu-bar.png`, `editor.png` and `framed.png` with a test image on the
+  device, and `remote-settings.png` (Settings → Remote with the API on and a made-up token, never
+  a real one), and quits;
 - while mirroring, the distributed notification `io.github.sopitz.MirrorAct.android-test` with
   `cmd=showcase device=<serial> path=<folder>` (posted as shown above) writes the same pictures
   from exactly that window, with the live mirrored frame on the device. (The notification
