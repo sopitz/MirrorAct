@@ -17,6 +17,9 @@ final class MirrorSession: ObservableObject, Identifiable {
     let id: String
     let kind: Kind
     let sink = FrameSink()
+    /// What the app keeps the size and place of this device's window under (`WindowPlacement`):
+    /// the `id`, except for the wireless session, which every device that connects reuses.
+    var placementKey: String
 
     @Published var deviceName: String
     @Published var modelIdentifier: String? { didSet { updateProfile() } }
@@ -120,6 +123,7 @@ final class MirrorSession: ObservableObject, Identifiable {
 
     init(id: String, kind: Kind, deviceName: String, modelIdentifier: String?, muted: Bool) {
         self.id = id
+        placementKey = id
         self.kind = kind
         self.deviceName = deviceName
         self.modelIdentifier = modelIdentifier
