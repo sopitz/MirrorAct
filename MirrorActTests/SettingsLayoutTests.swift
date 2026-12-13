@@ -63,18 +63,15 @@ final class SettingsLayoutTests: XCTestCase {
     /// service: in German, "Übersetzen mit" read "Ein Sprachmodell-Dienst, mit eigenem API-…".
     /// The language chosen is the one with the longest name of those that need Apple Intelligence.
     func testTheTextPageShowsEveryChoiceInFull() throws {
+        let name = chosenLanguage.name
         try forEachTextPage { page, situation in
-            let popUps = self.popUpButtons(in: page)
-            XCTAssertGreaterThanOrEqual(popUps.count, 2, situation)
+            let menus = try page.menuButtons()
+            XCTAssertGreaterThanOrEqual(menus.count, 2, situation)
             // the button shows the language's name; the note “needs Apple Intelligence” is in the
             // menu and in a line of its own
-            XCTAssertTrue(popUps.contains { $0.title == self.chosenLanguage.name }, situation)
-            for popUp in popUps {
-                let cell = try XCTUnwrap(popUp.cell as? NSPopUpButtonCell)
-                // (not rounded up to whole points: at 2x a button is laid out in half points)
-                let room = cell.titleRect(forBounds: popUp.bounds).width
-                let needed = popUp.attributedTitle.size().width
-                XCTAssertGreaterThanOrEqual(room, needed, "“\(popUp.title)” is cut off, \(situation)")
+            XCTAssertTrue(try page.shows(name, inOneOf: menus), situation)
+            for menu in menus {
+                XCTAssertGreaterThanOrEqual(menu.room, menu.needed, "\(menu.name) is cut off, \(situation)")
             }
         }
     }
@@ -83,7 +80,7 @@ final class SettingsLayoutTests: XCTestCase {
     /// Custom, Ollama and LM Studio the model field showed nothing, as they have no default model.
     func testEveryEmptyFieldSaysWhatBelongsThere() throws {
         try forEachTextPage { page, situation in
-            let fields = self.textFields(in: page).filter { !($0 is NSSecureTextField) }
+            let fields = self.textFields(in: page.view).filter { !($0 is NSSecureTextField) }
             // a service has a model field at least
             XCTAssertEqual(fields.isEmpty, situation.hasSuffix("this Mac"), situation)
             for field in fields {
@@ -99,7 +96,7 @@ final class SettingsLayoutTests: XCTestCase {
     /// The Text page as the settings window shows it, in each language of the app (as SwiftUI
     /// looks its texts up), with “This Mac” and with each service. The page gets a key store of
     /// its own, so that the keychain is never read.
-    private func forEachTextPage(_ check: (NSView, String) throws -> Void) throws {
+    private func forEachTextPage(_ check: (HostedPage, String) throws -> Void) throws {
         let settings = AppSettings.shared
         let saved = (settings.translationEngine, settings.llmProvider, settings.translationLanguage,
                      settings.llmModels, settings.llmBaseURLs)
@@ -121,25 +118,14 @@ final class SettingsLayoutTests: XCTestCase {
             for service in services {
                 settings.translationEngine = service == nil ? "apple" : "llm"
                 if let service { settings.llmProvider = service }
-                let view = TextSettingsView(keys: keys, languages: Self.languages)
-                    .settingsPage(maxHeight: 2000)
-                    .frame(width: SettingsView.width)
-                    .environment(\.locale, Locale(identifier: language))
-                let host = NSHostingView(rootView: view)
-                let window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: SettingsView.width, height: 800),
-                                      styleMask: [.borderless], backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false
-                window.contentView = host
-                window.orderFrontRegardless()
-                defer {
-                    window.orderOut(nil)
-                    window.contentView = nil
-                }
-                window.setContentSize(host.fittingSize)
-                host.layoutSubtreeIfNeeded()
-                XCTAssertTrue(waitUntil { self.popUpButtons(in: host).count >= (service == nil ? 2 : 4) },
-                              "the menus of the page did not appear: \(self.popUpButtons(in: host).map(\.title))")
-                try check(host, "in “\(language)” with \(service ?? "this Mac")")
+                let page = HostedPage(TextSettingsView(keys: keys, languages: Self.languages)
+                                          .settingsPage(maxHeight: 2000)
+                                          .frame(width: SettingsView.width),
+                                      in: Locale(identifier: language))
+                defer { page.close() }
+                XCTAssertTrue(waitUntil { page.menuButtonCount >= (service == nil ? 2 : 4) },
+                              "the menus of the page did not appear: \(page.menuButtonNames)")
+                try check(page, "in “\(language)” with \(service ?? "this Mac")")
             }
         }
     }
@@ -162,10 +148,6 @@ final class SettingsLayoutTests: XCTestCase {
     private func textFields(in view: NSView) -> [NSTextField] {
         if let field = view as? NSTextField, field.isEditable { return [field] }
         return view.subviews.flatMap(textFields)
-    }
-
-    private func popUpButtons(in view: NSView) -> [NSPopUpButton] {
-        (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popUpButtons)
     }
 
     private func waitUntil(_ condition: () -> Bool) -> Bool {
@@ -204,5 +186,214 @@ final class SettingsLayoutTests: XCTestCase {
             window = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }
         }
         return try XCTUnwrap(window, "Einstellungsfenster nicht gefunden")
+    }
+}
+
+// MARK: - A page and its menu buttons
+
+/// A menu button of a page
+private struct MenuButton {
+    /// what the button shows; nil for a button that SwiftUI draws itself, which does not say it
+    let title: String?
+    /// the room the button has for its title, and the room the title needs; for a button that
+    /// SwiftUI draws itself, the width the button has and the width it wants to have
+    let room: CGFloat
+    let needed: CGFloat
+
+    /// the button in the message of a failed test
+    var name: String {
+        title.map { "“\($0)”" } ?? "a menu button that wants \(needed) pt"
+    }
+}
+
+/// A page of the settings in a window that lies outside every display, in the language given.
+///
+/// Up to macOS 26 each menu button of a form is an `NSPopUpButton`, which says what it shows and
+/// how much room it has for it. From macOS 27 on SwiftUI draws the menu buttons itself, whatever
+/// SDK the app was built with, and nothing of AppKit stands for them under the hosting view:
+/// there the page is laid out with `ControlSizes`, which has SwiftUI's own layout say how wide
+/// each button is and wants to be.
+@MainActor
+private final class HostedPage {
+    let view: NSView
+    private let window: NSWindow
+    private let locale: Locale
+    /// nil where the menu buttons are AppKit's
+    private let sizes: ControlSizes?
+
+    private static var swiftUIDrawsTheMenuButtons: Bool {
+        if #available(macOS 27, *) { return true }
+        return false
+    }
+
+    init<Page: View>(_ page: Page, in locale: Locale) {
+        self.locale = locale
+        if Self.swiftUIDrawsTheMenuButtons {
+            let sizes = ControlSizes()
+            view = NSHostingView(rootView: page.measuringControls(into: sizes).environment(\.locale, locale))
+            self.sizes = sizes
+        } else {
+            view = NSHostingView(rootView: page.environment(\.locale, locale))
+            sizes = nil
+        }
+        window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: SettingsView.width, height: 800),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderFrontRegardless()
+        window.setContentSize(view.fittingSize)
+        view.layoutSubtreeIfNeeded()
+    }
+
+    func close() {
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+
+    func menuButtons() throws -> [MenuButton] {
+        if let sizes {
+            return sizes.menuButtons.map { MenuButton(title: nil, room: $0.given.width, needed: $0.wanted.width) }
+        }
+        return try popUpButtons(in: view).map { popUp in
+            let cell = try XCTUnwrap(popUp.cell as? NSPopUpButtonCell)
+            // (not rounded up to whole points: at 2x a button is laid out in half points)
+            return MenuButton(title: popUp.title, room: cell.titleRect(forBounds: popUp.bounds).width,
+                              needed: popUp.attributedTitle.size().width)
+        }
+    }
+
+    var menuButtonCount: Int {
+        sizes?.menuButtons.count ?? popUpButtons(in: view).count
+    }
+
+    var menuButtonNames: [String] {
+        (try? menuButtons().map(\.name)) ?? []
+    }
+
+    /// Whether one of the menu buttons shows `title` and nothing else. A button that SwiftUI
+    /// draws itself does not say what it shows; it shows the title if it wants to be exactly as
+    /// wide as the menu button of such a form that shows nothing but the title.
+    func shows(_ title: String, inOneOf menus: [MenuButton]) throws -> Bool {
+        guard sizes != nil else { return menus.contains { $0.title == title } }
+        let width = try Self.widthOfAMenuButton(showing: title, in: locale)
+        return menus.contains { abs($0.needed - width) < 0.5 }
+    }
+
+    /// the widths measured so far, by language and title
+    private static var widths: [String: CGFloat] = [:]
+
+    /// How wide the menu button of a grouped form wants to be that shows `title`
+    private static func widthOfAMenuButton(showing title: String, in locale: Locale) throws -> CGFloat {
+        let known = "\(locale.identifier): \(title)"
+        if let width = widths[known] { return width }
+        let form = Form {
+            Picker(selection: .constant(title)) {
+                Text(verbatim: title).tag(title)
+            } label: {
+                EmptyView()
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: SettingsView.width)
+        let reference = HostedPage(form, in: locale)
+        defer { reference.close() }
+        let width = try XCTUnwrap(reference.menuButtons().first, "the menu button to compare with did not appear").needed
+        widths[known] = width
+        return width
+    }
+
+    private func popUpButtons(in view: NSView) -> [NSPopUpButton] {
+        (view as? NSPopUpButton).map { [$0] } ?? view.subviews.flatMap(popUpButtons)
+    }
+}
+
+// MARK: - The menu buttons that SwiftUI draws itself
+
+/// The sizes of a page's controls, as SwiftUI's layout has them
+private final class ControlSizes {
+    struct Sizes {
+        /// the size the control has on the page
+        let given: CGSize
+        /// the sizes the control takes when it is offered the room it wants, endless room, and none
+        let wanted: CGSize
+        let most: CGSize
+        let least: CGSize
+    }
+
+    private var sizes: [UUID: Sizes] = [:]
+    /// (a layout is not bound to the main thread)
+    private let lock = NSLock()
+
+    func note(_ sizes: Sizes?, of control: UUID) {
+        lock.withLock { self.sizes[control] = sizes }
+    }
+
+    /// The menu buttons among the controls. A menu button is as wide as its title: it takes no
+    /// more room than the title needs, and with less room it cuts the title short. A field
+    /// grows with the room it is offered, and a switch has the same width whatever it is offered.
+    var menuButtons: [Sizes] {
+        lock.withLock {
+            sizes.values.filter { $0.most.width == $0.wanted.width && $0.least.width < $0.wanted.width }
+        }
+    }
+}
+
+/// Lays its one view out as if it were not around it, and notes the sizes of that view. (With
+/// the layout around its picker, a row of a form comes out 3 pt taller; every control stays
+/// where it is and as wide as it is.)
+private struct MeasuringLayout: Layout {
+    let note: (ControlSizes.Sizes) -> Void
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        note(ControlSizes.Sizes(given: bounds.size, wanted: view.sizeThatFits(.unspecified),
+                                most: view.sizeThatFits(.infinity), least: view.sizeThatFits(.zero)))
+    }
+}
+
+/// A control with the layout around it that measures it
+private struct Measured<Control: View>: View {
+    let sizes: ControlSizes
+    @ViewBuilder var control: Control
+    /// tells the controls of a page apart
+    @State private var id = UUID()
+
+    var body: some View {
+        MeasuringLayout(note: { sizes.note($0, of: id) }) { control }
+            .onDisappear { sizes.note(nil, of: id) }
+    }
+}
+
+/// Measures the control of every labeled row of a form; the row of a picker is such a row
+private struct MeasuringRows: LabeledContentStyle {
+    let sizes: ControlSizes
+
+    func makeBody(configuration: Configuration) -> some View {
+        LabeledContent {
+            Measured(sizes: sizes) { configuration.content }
+        } label: {
+            configuration.label
+        }
+    }
+}
+
+/// Measures every menu
+private struct MeasuringMenus: MenuStyle {
+    let sizes: ControlSizes
+
+    func makeBody(configuration: Configuration) -> some View {
+        Measured(sizes: sizes) { Menu(configuration) }
+    }
+}
+
+private extension View {
+    /// The view with every control of a labeled row and every menu measured into `sizes`
+    func measuringControls(into sizes: ControlSizes) -> some View {
+        labeledContentStyle(MeasuringRows(sizes: sizes)).menuStyle(MeasuringMenus(sizes: sizes))
     }
 }
