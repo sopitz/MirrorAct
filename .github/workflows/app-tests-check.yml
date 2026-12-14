@@ -1,0 +1,42 @@
+# Temporary: runs the app's tests for feature/ipad-windowed-touch on a hosted runner.
+# This branch is not meant to be merged.
+name: App tests (check)
+
+on:
+  push:
+    branches: [ci/ipad-windowed-touch-check]
+
+env:
+  HOMEBREW_NO_ANALYTICS: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_AUTO_UPDATE: 1
+
+jobs:
+  tests:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          sw_vers
+      - name: Install dependencies
+        run: brew install xcodegen cmake pkgconf libplist openssl@3 gstreamer
+      - name: Tests of the change
+        env:
+          MIRRORACT_DERIVED: ${{ runner.temp }}/DerivedData
+        run: scripts/test.sh IOSControlScreenSizeTests RemoteToolboxTests RemoteScreenSpaceTests
+      - name: Show the results
+        if: always()
+        run: |
+          log="${{ runner.temp }}/DerivedData/test.log"
+          grep -E "Test Case .* (passed|failed)|Executed [0-9]+ tests?,|error:|\*\* TEST" "$log" | tail -150 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-log
+          path: ${{ runner.temp }}/DerivedData/test.log
