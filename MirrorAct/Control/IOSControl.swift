@@ -90,6 +90,23 @@ final class IOSControl: @preconcurrency DeviceControl {
     /// Screen in iOS points, oriented like the image
     private var screenPoints: CGSize { session?.screenPointSize ?? CGSize(width: 390, height: 844) }
 
+    /// The screen in iOS points, portrait, from what the agent answered when the session opened:
+    /// `screen` is the answer of `GET /wda/screen` (the whole screen), `window` that of
+    /// `GET /window/size` (the frame of the app in front). The video shows the whole screen, so
+    /// touches are scaled by it: on an iPad an app can run in a window smaller than the screen,
+    /// and scaled by that window every touch would land too far up and to the left. The window is
+    /// used only when the agent does not report the screen. nil: neither is a size.
+    nonisolated static func screenPoints(screen: Any?, window: Any?) -> CGSize? {
+        func size(_ answer: Any?) -> CGSize? {
+            guard let answer = answer as? [String: Any],
+                  let width = (answer["width"] as? NSNumber)?.doubleValue,
+                  let height = (answer["height"] as? NSNumber)?.doubleValue,
+                  width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+            return CGSize(width: min(width, height), height: max(width, height))
+        }
+        return size((screen as? [String: Any])?["screenSize"]) ?? size(window)
+    }
+
     // MARK: Start / Stop
 
     func start() {
@@ -603,9 +620,15 @@ private final class ControlWorker: @unchecked Sendable {
             "animationCoolOffTimeout": 0,
             "waitForIdleTimeout": 0,
         ]])
-        if let size = try? connection.request("GET", "/session/\(id)/window/size") as? [String: Any],
-           let width = size["width"] as? Double, let height = size["height"] as? Double, width > 0, height > 0 {
-            screen = CGSize(width: min(width, height), height: max(width, height))
+        // the whole screen; the frame of the app in front only when the agent does not report it
+        // (see `IOSControl.screenPoints(screen:window:)`)
+        let wholeScreen = try? connection.request("GET", "/session/\(id)/wda/screen", timeout: 10, retry: false)
+        if let size = IOSControl.screenPoints(screen: wholeScreen, window: nil) {
+            screen = size
+        } else {
+            let window = try? connection.request("GET", "/session/\(id)/window/size")
+            if let size = IOSControl.screenPoints(screen: nil, window: window) { screen = size }
+            Log.info("Control: the agent did not report the screen, using the frame of the app in front")
         }
         Log.info("Control: session \(id) via \(connection.route), screen \(Int(screen.width))×\(Int(screen.height)) pt")
         self.connection = connection
