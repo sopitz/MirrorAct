@@ -11,8 +11,8 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     MACOSX_DEPLOYMENT_TARGET: "15.0"
-    MARKETING_VERSION: "0.6.0"
-    CURRENT_PROJECT_VERSION: "10"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: "11"
     SWIFT_EMIT_LOC_STRINGS: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
 
@@ -60,7 +60,7 @@ targets:
         NSHumanReadableCopyright: "GPL-3.0-or-later"
         NSCameraUsageDescription: MirrorAct shows the screen of an iPhone or iPad connected by cable.
         NSMicrophoneUsageDescription: MirrorAct plays the sound of an iPhone or iPad connected by cable.
-        NSLocalNetworkUsageDescription: MirrorAct can be reached as an AirPlay receiver for Screen Mirroring and can translate with a language model on a computer in the local network.
+        NSLocalNetworkUsageDescription: MirrorAct can be reached as an AirPlay receiver for Screen Mirroring and can translate with a language model on a computer in the local network. When its remote API is turned on, other devices in the network can control the mirrored devices.
         NSBonjourServices:
           - _airplay._tcp
           - _raop._tcp

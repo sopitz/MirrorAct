@@ -5,8 +5,8 @@ import XCTest
 @testable import MirrorAct
 
 /// The setting "Experimental features": off by default, and with it off the app shows nothing
-/// of Text and Translate. Nothing here shows a window: the windows the tests need are never
-/// ordered front.
+/// of Text, Translate and the remote API. Nothing here shows a window: the windows the tests need
+/// are never ordered front.
 @MainActor
 final class ExperimentalFeaturesTests: XCTestCase {
     private var settings: AppSettings { .shared }
@@ -37,19 +37,24 @@ final class ExperimentalFeaturesTests: XCTestCase {
         XCTAssertFalse(off.allows(.textOnScreen))
         XCTAssertEqual(off.railItems, [])
         XCTAssertEqual(off.menuItems, [])
+        XCTAssertFalse(off.allows(.remoteAPI))
         XCTAssertEqual(off.settingsTabs, [.general, .design])
 
         XCTAssertTrue(on.allows(.textOnScreen))
+        XCTAssertTrue(on.allows(.remoteAPI))
         XCTAssertEqual(on.railItems, [.copyText, .translate])
         XCTAssertEqual(on.menuItems, [.copyText, .translate])
-        XCTAssertEqual(on.settingsTabs, [.general, .design, .text])
+        XCTAssertEqual(on.settingsTabs, [.general, .design, .text, .remote])
     }
 
-    /// A stored selection of the Text tab, from a time with the setting on, shows General
+    /// A stored selection of the Text or the Remote tab, from a time with the setting on, shows
+    /// General
     func testAStoredTextTabFallsBackToGeneralWhileTheSettingIsOff() {
         let off = FeatureGate(experimental: false), on = FeatureGate(experimental: true)
         XCTAssertEqual(off.settingsTab(forStored: "text"), .general)
         XCTAssertEqual(on.settingsTab(forStored: "text"), .text)
+        XCTAssertEqual(off.settingsTab(forStored: "remote"), .general)
+        XCTAssertEqual(on.settingsTab(forStored: "remote"), .remote)
         XCTAssertEqual(off.settingsTab(forStored: "design"), .design)
         XCTAssertEqual(on.settingsTab(forStored: "general"), .general)
         XCTAssertEqual(on.settingsTab(forStored: "unknown"), .general)
@@ -152,11 +157,11 @@ final class ExperimentalFeaturesTests: XCTestCase {
 
     private var tabNames: (off: [String], on: [String]) {
         let off = [String(localized: "General"), String(localized: "Style")]
-        return (off, off + [String(localized: "Text")])
+        return (off, off + [String(localized: "Text"), String(localized: "Remote")])
     }
 
-    /// With the setting off the settings window has no tab "Text", and a stored selection of it
-    /// shows General
+    /// With the setting off the settings window has no tab "Text" and no tab "Remote", and a
+    /// stored selection of one shows General
     func testTheSettingsWindowHasNoTextTabWhileTheSettingIsOff() throws {
         setExperimentalFeatures(false)
         let stored = settings.defaults.string(forKey: "settingsTab")

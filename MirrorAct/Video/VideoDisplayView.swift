@@ -80,6 +80,8 @@ final class FrameSink: @unchecked Sendable {
     private var recentLags: [(arrival: CMTime, lag: CMTime)] = []
     /// a frame changed by the processor went to the display since the last `clear`
     private var showedProcessed = false
+    /// host time (`clock`) at which the latest frame came in through `push`
+    private var latestArrivalTime = CMTime.invalid
 
     /// on the main thread: new frame size (e.g. rotation)
     var onSizeChange: ((CGSize) -> Void)?
@@ -148,6 +150,15 @@ final class FrameSink: @unchecked Sendable {
         return lastSize
     }
 
+    /// When the latest frame came in from the device (host time, `.invalid` before the first
+    /// one): the remote API waits for a frame newer than its last input before it takes a
+    /// screenshot. A frame shown again (`redisplay`) does not count, it is no news from the device.
+    var latestArrival: CMTime {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestArrivalTime
+    }
+
     func clear() {
         presenting.lock()
         defer { presenting.unlock() }
@@ -162,6 +173,7 @@ final class FrameSink: @unchecked Sendable {
         latestSourceBuffer = nil
         deliveredFirstFrame = false
         lastTime = .invalid
+        latestArrivalTime = .invalid
         recentLags = []
         let layer = self.layer
         lock.unlock()
@@ -179,6 +191,7 @@ final class FrameSink: @unchecked Sendable {
         let now = clock()
         let time = time ?? now
         lock.lock()
+        latestArrivalTime = now
         recentLags.append((now, max(.zero, CMTimeSubtract(now, time))))
         let oldest = CMTimeSubtract(now, Self.lagMemory)
         if let stale = recentLags.firstIndex(where: { $0.arrival >= oldest }), stale > 0 {
