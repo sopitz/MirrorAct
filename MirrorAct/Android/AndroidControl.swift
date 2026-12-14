@@ -7,6 +7,11 @@ final class AndroidControl: DeviceControl {
     private let client: ScrcpyClient
     private let samsung: Bool
     private var clipboardSequence: UInt64 = 0
+    /// When the last paste went to the phone, the remote API's or the user's ⌘V (main thread)
+    private var lastPaste: ContinuousClock.Instant?
+    /// How long a paste waits after the one before: the app reads the clipboard only when it
+    /// handles the paste key, and a paste that came sooner would replace what it reads
+    static let pasteGap: Duration = .milliseconds(250)
     let buttons: [DeviceButton]
 
     init(client: ScrcpyClient, info: AndroidDeviceInfo?) {
@@ -176,6 +181,115 @@ final class AndroidControl: DeviceControl {
         message.u8(1)               // paste right away
         message.string(text)
         client.send(message.data)
+        lastPaste = .now
+    }
+
+    // MARK: Remote API
+
+    /// Text and keys as `textSteps` plan them, gestures and buttons through `replay`. Returns
+    /// once the messages have left the Mac: the scrcpy server injects them in order as they
+    /// arrive, it does not say when the phone has carried them out. Throws if the connection
+    /// to the phone is gone, and stops between the steps of a text once the call is cancelled.
+    @MainActor func perform(_ input: DeviceInput) async throws {
+        switch input {
+        case let .text(text):
+            for step in Self.textSteps(text) {
+                try Task.checkCancellation()
+                switch step {
+                case let .type(part):
+                    var message = Message(type: 1)
+                    message.string(part)
+                    client.send(message.data)
+                case let .paste(part):
+                    try await waitAfterLastPaste()
+                    paste(part)
+                case let .key(keycode):
+                    tap(keycode: keycode)
+                }
+            }
+        case let .key(key, count):
+            for _ in 0..<max(1, count) { tap(keycode: Self.keycode(for: key)) }
+        case .gesture, .button:
+            try await replay(input)
+        }
+        try await requireSent()
+    }
+
+    /// Waits until the last paste, also one of an earlier call or the user's ⌘V, is `pasteGap`
+    /// old: the app may not have read the clipboard before
+    @MainActor private func waitAfterLastPaste() async throws {
+        guard let lastPaste else { return }
+        // the last paste has left the Mac; the gap is counted from when it was handed on
+        try await requireSent()
+        let ready = lastPaste.advanced(by: Self.pasteGap)
+        if ContinuousClock.now < ready {
+            try await Task.sleep(until: ready, clock: .continuous)
+        }
+    }
+
+    /// The messages sent so far have been written to the phone's socket
+    @MainActor private func requireSent() async throws {
+        guard await client.sent() else {
+            throw DeviceInputError(message: "The connection to the phone has ended.")
+        }
+    }
+
+    /// One piece of text as it goes to the phone
+    enum TextStep: Equatable {
+        /// typed as key presses (scrcpy's "inject text")
+        case type(String)
+        /// through the phone's clipboard and its paste key
+        case paste(String)
+        /// an Android key code: Return and Tab
+        case key(UInt32)
+    }
+
+    /// The scrcpy server types text with the key map of a virtual keyboard: it has the printable
+    /// ASCII characters and fails on others (umlauts, emoji, other scripts), and it takes at most
+    /// 300 bytes per message. A piece of text with only such characters is typed (in parts of at
+    /// most 300 characters); any other piece goes through the clipboard, which takes all of
+    /// Unicode but replaces what the phone's clipboard held. Line breaks and tabs are the keys
+    /// Return and Tab between the pieces, as on iOS, where the agent types them as keys too.
+    static func textSteps(_ text: String) -> [TextStep] {
+        var steps: [TextStep] = []
+        var piece = ""
+        func finishPiece() {
+            guard !piece.isEmpty else { return }
+            if piece.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }) {
+                var rest = Substring(piece)
+                while !rest.isEmpty {
+                    steps.append(.type(String(rest.prefix(300))))
+                    rest = rest.dropFirst(300)
+                }
+            } else {
+                steps.append(.paste(piece))
+            }
+            piece = ""
+        }
+        for character in text {
+            switch character {
+            case "\n", "\r\n", "\r":
+                finishPiece()
+                steps.append(.key(66))   // KEYCODE_ENTER
+            case "\t":
+                finishPiece()
+                steps.append(.key(61))   // KEYCODE_TAB
+            default:
+                piece.append(character)
+            }
+        }
+        finishPiece()
+        return steps
+    }
+
+    /// Android key codes of the keys of the remote API
+    static func keycode(for key: DeviceKey) -> UInt32 {
+        switch key {
+        case .return: 66        // KEYCODE_ENTER
+        case .backspace: 67     // KEYCODE_DEL
+        case .delete: 112       // KEYCODE_FORWARD_DEL
+        case .tab: 61           // KEYCODE_TAB
+        }
     }
 }
 
